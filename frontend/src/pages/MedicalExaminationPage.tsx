@@ -273,7 +273,12 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
 
   const loadPatientPrescriptions = async (patientId: number) => {
     try {
-      const res = await fetch(`/api/pharmacy/prescriptions/patient/${patientId}`)
+      const token = localStorage.getItem('clinic_auth_token')
+      const headers: Record<string, string> = {}
+      if (token) headers['Authorization'] = `Bearer ${token}`
+      if (currentUser?.roles && currentUser.roles.length > 0) headers['X-User-Roles'] = currentUser.roles.join(',')
+
+      const res = await fetch(`/api/pharmacy/prescriptions/patient/${patientId}`, { headers })
       if (res.ok) {
         const data: PrescriptionItem[] = await res.json()
         setPatientPrescriptions(data)
@@ -286,9 +291,14 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
   const handleCheckAllergiesForIds = async (medIds: number[]): Promise<AllergyAlertResponse | null> => {
     if (!activeTicket || medIds.length === 0) return null
     try {
+      const token = localStorage.getItem('clinic_auth_token')
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (token) headers['Authorization'] = `Bearer ${token}`
+      if (currentUser?.roles && currentUser.roles.length > 0) headers['X-User-Roles'] = currentUser.roles.join(',')
+
       const res = await fetch('/api/pharmacy/check-allergies', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headers,
         body: JSON.stringify({
           patientId: activeTicket.patientId,
           medicineIds: medIds
@@ -412,6 +422,7 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
         doctorId: doctorId,
         diagnosis: diagnosisText,
         icd10Code: clinicalForm.icd10Code || null,
+        usageNote: prescriptionNotes || clinicalForm.doctorAdvice || null,
         doctorAdvice: prescriptionNotes || clinicalForm.doctorAdvice || null,
         followUpDate: clinicalForm.followUpDate || null,
         hasAllergyAlert: hasRiskAlert,
@@ -419,6 +430,7 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
         overrideAllergyReason: overrideAllergyReason.trim() || null,
         items: prescriptionItems.map(i => ({
           medicineId: i.medicineId,
+          quantity: i.quantityPrescribed,
           quantityPrescribed: i.quantityPrescribed,
           unit: i.unit,
           unitPrice: i.unitPrice,
@@ -426,14 +438,24 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
           noonDose: i.noonDose,
           afternoonDose: i.afternoonDose,
           nightDose: i.nightDose,
+          instructions: i.usageInstructions,
           usageInstructions: i.usageInstructions,
           durationDays: i.durationDays
         }))
       }
 
+      const token = localStorage.getItem('clinic_auth_token')
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`
+      }
+      if (currentUser?.roles && currentUser.roles.length > 0) {
+        headers['X-User-Roles'] = currentUser.roles.join(',')
+      }
+
       const res = await fetch('/api/pharmacy/prescriptions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headers,
         body: JSON.stringify(payload)
       })
 
@@ -458,7 +480,12 @@ export const MedicalExaminationPage: React.FC<MedicalExaminationPageProps> = ({ 
   const handleOpenPrescriptionPrintModal = async (prescriptionId: number) => {
     setLoadingPrescriptionPrint(true)
     try {
-      const res = await fetch(`/api/pharmacy/prescriptions/${prescriptionId}/print`)
+      const token = localStorage.getItem('clinic_auth_token')
+      const headers: Record<string, string> = {}
+      if (token) headers['Authorization'] = `Bearer ${token}`
+      if (currentUser?.roles && currentUser.roles.length > 0) headers['X-User-Roles'] = currentUser.roles.join(',')
+
+      const res = await fetch(`/api/pharmacy/prescriptions/${prescriptionId}/print`, { headers })
       if (res.ok) {
         const data: PrescriptionPrintData = await res.json()
         setPrescriptionPrintData(data)

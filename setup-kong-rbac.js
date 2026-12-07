@@ -88,7 +88,7 @@ async function main() {
       url: 'http://host.docker.internal:8080/api/pharmacy',
       tags: ['pharmacy', 'inventory', 'rbac'],
       routes: [{ name: 'pharmacy-dispensation-route', paths: ['/api/pharmacy'], strip_path: true }],
-      aclAllow: ['admin', 'manager', 'pharmacist'],
+      aclAllow: ['admin', 'manager', 'doctor', 'pharmacist'],
     },
     {
       name: 'medical-examination-service',
@@ -176,9 +176,10 @@ async function main() {
     },
   ];
 
-  // Mã Lua giải mã JWT Token của Keycloak để tự động lấy Role và gắn Header xác thực nội bộ cho Plugin ACL của Kong
+  // Mã Lua giải mã JWT Token của Keycloak để tự động lấy Role và gắn Header xác thực nội bộ cho Plugin ACL của Kong (Hỗ trợ đa vai trò thông minh)
   const jwtToKongRoleLua = `
-local role = nil
+local user_roles_str = ""
+
 local auth = kong.request.get_header("Authorization")
 if auth and auth:find("^Bearer ") then
   local token = auth:sub(8)
@@ -191,24 +192,58 @@ if auth and auth:find("^Bearer ") then
       if rem > 0 then b64 = b64 .. string.rep("=", 4 - rem) end
       local payload = ngx.decode_base64(b64)
       if payload then
-        local order = {"admin", "manager", "doctor", "pharmacist", "cashier", "receptionist", "nurse", "patient"}
-        for _, r in ipairs(order) do
-          if payload:find('"' .. r .. '"') then
-            role = r
-            break
-          end
-        end
+        user_roles_str = user_roles_str .. " " .. payload:lower()
       end
     end
   end
 end
-if not role then
-  local headerRole = kong.request.get_header("X-User-Roles")
-  if headerRole then
-    local firstRole = headerRole:match("([^,]+)")
-    if firstRole then role = firstRole:lower() end
+
+local headerRole = kong.request.get_header("X-User-Roles")
+if headerRole then
+  user_roles_str = user_roles_str .. " " .. headerRole:lower()
+end
+
+local function has_role(r)
+  return user_roles_str:find('"' .. r .. '"') ~= nil or user_roles_str:find(r) ~= nil
+end
+
+local role = nil
+local uri = kong.request.get_path() or ""
+
+if uri:find("/api/billing") then
+  local billing_roles = {"admin", "manager", "cashier"}
+  for _, r in ipairs(billing_roles) do
+    if has_role(r) then role = r; break end
+  end
+elseif uri:find("/api/examinations") then
+  local exam_roles = {"admin", "manager", "doctor", "nurse"}
+  for _, r in ipairs(exam_roles) do
+    if has_role(r) then role = r; break end
+  end
+elseif uri:find("/api/pharmacy") then
+  local pharm_roles = {"admin", "manager", "pharmacist", "doctor"}
+  for _, r in ipairs(pharm_roles) do
+    if has_role(r) then role = r; break end
+  end
+elseif uri:find("/api/queue") then
+  local queue_roles = {"admin", "manager", "receptionist", "doctor", "nurse"}
+  for _, r in ipairs(queue_roles) do
+    if has_role(r) then role = r; break end
+  end
+elseif uri:find("/api/admin") then
+  local admin_roles = {"admin", "manager"}
+  for _, r in ipairs(admin_roles) do
+    if has_role(r) then role = r; break end
   end
 end
+
+if not role then
+  local all_roles = {"admin", "manager", "doctor", "pharmacist", "cashier", "receptionist", "nurse", "patient"}
+  for _, r in ipairs(all_roles) do
+    if has_role(r) then role = r; break end
+  end
+end
+
 if not role then role = "patient" end
 kong.service.request.set_header("X-Kong-Internal-Key", "internal-key-" .. role)
 `;
@@ -244,6 +279,7 @@ kong.service.request.set_header("X-Kong-Internal-Key", "internal-key-" .. role)
       } else {
         await kongReq(`/plugins/${existingPre.id}`, 'PATCH', {
           instance_name: `jwt-bridge-${svc.name}`,
+          config: { access: [jwtToKongRoleLua] },
           tags: [svc.name, 'jwt-bridge'],
         });
       }

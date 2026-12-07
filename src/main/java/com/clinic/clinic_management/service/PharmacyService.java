@@ -69,15 +69,45 @@ public class PharmacyService {
 
         Prescription prescription = new Prescription();
         prescription.setPrescriptionCode(generatePrescriptionCode());
-        if (req.getMedicalRecordId() != null) {
-            prescription.setMedicalRecordId(req.getMedicalRecordId());
+
+        // 1. Xử lý an toàn khóa ngoại medical_record_id
+        Long resolvedRecordId = null;
+        if (req.getMedicalRecordId() != null && medicalRecordRepository.existsById(req.getMedicalRecordId())) {
+            resolvedRecordId = req.getMedicalRecordId();
         } else if (req.getPatientId() != null) {
             var recs = medicalRecordRepository.findByPatientIdOrderByCreatedAtDesc(req.getPatientId());
-            prescription.setMedicalRecordId(!recs.isEmpty() ? recs.get(0).getId() : 1L);
-        } else {
-            prescription.setMedicalRecordId(1L);
+            if (!recs.isEmpty()) {
+                resolvedRecordId = recs.get(0).getId();
+            }
         }
-        prescription.setDoctorId(req.getDoctorId() != null ? req.getDoctorId() : 2L);
+        if (resolvedRecordId == null) {
+            resolvedRecordId = medicalRecordRepository.findAll().stream()
+                    .max(Comparator.comparing(MedicalRecord::getId))
+                    .map(MedicalRecord::getId)
+                    .orElse(1L);
+        }
+        prescription.setMedicalRecordId(resolvedRecordId);
+
+        // 2. Xử lý an toàn khóa ngoại doctor_id (liên kết chuẩn tới bảng staff)
+        Long resolvedDoctorId = null;
+        if (req.getDoctorId() != null) {
+            if (staffRepository.existsById(req.getDoctorId())) {
+                resolvedDoctorId = req.getDoctorId();
+            } else {
+                resolvedDoctorId = staffRepository.findByUserId(req.getDoctorId())
+                        .map(Staff::getId)
+                        .orElse(null);
+            }
+        }
+        if (resolvedDoctorId == null) {
+            resolvedDoctorId = staffRepository.findByStaffCode("BS001")
+                    .map(Staff::getId)
+                    .orElseGet(() -> staffRepository.findAll().stream()
+                            .findFirst()
+                            .map(Staff::getId)
+                            .orElse(2L));
+        }
+        prescription.setDoctorId(resolvedDoctorId);
         prescription.setPatientId(req.getPatientId());
         prescription.setDiagnosis(req.getDiagnosis() != null && !req.getDiagnosis().trim().isEmpty()
                 ? req.getDiagnosis().trim() : "Chẩn đoán lâm sàng");

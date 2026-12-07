@@ -1,19 +1,18 @@
 -- =============================================================================
--- DỮ LIỆU KHỞI TẠO MẪU (SEED DATA) CHO 9 TÁC NHÂN
+-- DỮ LIỆU KHỞI TẠO MẪU (SEED DATA) CHO 9 TÁC NHÂN - PostgreSQL 16+
 -- =============================================================================
-USE clinic_db;
 
 -- 1. DANH MỤC VAI TRÒ (9 ROLES ĐÚNG THEO BẢNG YÊU CẦU)
-INSERT INTO roles (code, name, description) VALUES
-('patient', 'Bệnh nhân', 'Đặt lịch hẹn, xem lịch sử khám và đơn thuốc (cổng bệnh nhân)'),
-('receptionist', 'Lễ tân', 'Tiếp đón, quản lý lịch hẹn, hồ sơ bệnh nhân'),
-('doctor', 'Bác sĩ', 'Khám bệnh, chẩn đoán, chỉ định, kê đơn'),
-('nurse', 'Điều dưỡng', 'Đo sinh hiệu, hỗ trợ khám, gọi bệnh nhân'),
-('technician', 'Kỹ thuật viên', 'Thực hiện và nhập kết quả cận lâm sàng'),
-('pharmacist', 'Dược sĩ', 'Cấp phát thuốc, quản lý kho thuốc'),
-('cashier', 'Thu ngân', 'Lập hóa đơn, thu tiền'),
-('manager', 'Quản lý phòng khám', 'Quản lý nhân sự, lịch, bảng giá, xem báo cáo'),
-('admin', 'Quản trị hệ thống', 'Tài khoản, phân quyền, cấu hình');
+INSERT INTO roles (id, code, name, description) VALUES
+(1, 'patient', 'Bệnh nhân', 'Đặt lịch hẹn, xem lịch sử khám và đơn thuốc (cổng bệnh nhân)'),
+(2, 'receptionist', 'Lễ tân', 'Tiếp đón, quản lý lịch hẹn, hồ sơ bệnh nhân'),
+(3, 'doctor', 'Bác sĩ', 'Khám bệnh, chẩn đoán, chỉ định, kê đơn'),
+(4, 'nurse', 'Điều dưỡng', 'Đo sinh hiệu, hỗ trợ khám, gọi bệnh nhân'),
+(5, 'technician', 'Kỹ thuật viên', 'Thực hiện và nhập kết quả cận lâm sàng'),
+(6, 'pharmacist', 'Dược sĩ', 'Cấp phát thuốc, quản lý kho thuốc'),
+(7, 'cashier', 'Thu ngân', 'Lập hóa đơn, thu tiền'),
+(8, 'manager', 'Quản lý phòng khám', 'Quản lý nhân sự, lịch, bảng giá, xem báo cáo'),
+(9, 'admin', 'Quản trị hệ thống', 'Tài khoản, phân quyền, cấu hình');
 
 -- 2. TÀI KHOẢN MẪU (Mật khẩu mặc định: 123456 - hash bcrypt mẫu)
 INSERT INTO users (id, username, password_hash, email, phone, is_active) VALUES
@@ -64,9 +63,9 @@ INSERT INTO role_permissions (role_id, permission_id) VALUES
 (2, 12);
 
 INSERT INTO audit_logs (user_id, action, entity_name, entity_id, new_data, ip_address, user_agent, created_at) VALUES
-(4, 'VIEW_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Tái khám theo lịch hẹn khoa Nội"}', '192.168.1.104', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL 2 HOUR),
-(4, 'EDIT_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Bổ sung chỉ định xét nghiệm đường huyết"}', '192.168.1.104', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL 1 HOUR),
-(2, 'VIEW_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Kiểm tra chất lượng dịch vụ chuyên môn định kỳ"}', '192.168.1.102', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL 30 MINUTE);
+(4, 'VIEW_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Tái khám theo lịch hẹn khoa Nội"}', '192.168.1.104', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL '2 hours'),
+(4, 'EDIT_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Bổ sung chỉ định xét nghiệm đường huyết"}', '192.168.1.104', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL '1 hour'),
+(2, 'VIEW_RECORD', 'medical_records', 'HSBA-2026-0001', '{"patientName":"Trần Văn Nam","reason":"Kiểm tra chất lượng dịch vụ chuyên môn định kỳ"}', '192.168.1.102', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', NOW() - INTERVAL '30 minutes');
 
 -- 3. KHOA PHÒNG & PHÒNG CHỨC NĂNG
 INSERT INTO departments (id, code, name, description, location) VALUES
@@ -192,3 +191,37 @@ INSERT INTO invoice_items (invoice_id, item_type, reference_id, item_name, unit_
 
 INSERT INTO payments (id, payment_code, invoice_id, cashier_id, amount, payment_method, transaction_reference, status) VALUES
 (1, 'GD20261031001', 1, 7, 305000.00, 'VNPAY_QR', 'VNPAY9876543210', 'SUCCESS');
+
+-- =============================================================================
+-- ĐỒNG BỘ LẠI IDENTITY SEQUENCE CHO TẤT CẢ CÁC BẢNG TRONG POSTGRESQL
+-- Đảm bảo các bản ghi mới tạo từ ứng dụng không bị trùng khóa chính (ID)
+-- =============================================================================
+DO $$
+DECLARE
+    tbl TEXT;
+    seq_name TEXT;
+    max_id BIGINT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'roles', 'permissions', 'users', 'audit_logs', 'system_settings',
+        'password_reset_tokens', 'departments', 'clinic_rooms', 'staff',
+        'doctor_profiles', 'work_shifts', 'staff_schedules', 'leave_swap_requests',
+        'attendances', 'patients', 'appointments', 'appointment_reminders',
+        'queue_tickets', 'vital_signs', 'medical_records', 'service_categories',
+        'services', 'lab_orders', 'lab_results', 'medicine_categories',
+        'suppliers', 'medicines', 'medicine_batches', 'stock_transactions',
+        'prescriptions', 'prescription_items', 'dispensations', 'invoices',
+        'invoice_items', 'payments'
+    ]
+    LOOP
+        seq_name := pg_get_serial_sequence(tbl, 'id');
+        IF seq_name IS NOT NULL THEN
+            EXECUTE format('SELECT COALESCE(MAX(id), 0) FROM %I', tbl) INTO max_id;
+            IF max_id > 0 THEN
+                EXECUTE format('SELECT setval(%L, %s, true)', seq_name, max_id);
+            ELSE
+                EXECUTE format('SELECT setval(%L, 1, false)', seq_name);
+            END IF;
+        END IF;
+    END LOOP;
+END $$;

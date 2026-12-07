@@ -1,0 +1,274 @@
+# =============================================================================
+# CAREPLUS CLINIC - DOCKER COMPOSE PRODUCTION (TỐI ƯU CHO VPS 4 GB RAM)
+# - Gộp chung 1 PostgreSQL 16 cho cả clinic_db, keycloak_db, kong
+# - Giới hạn RAM JVM cho Spring Boot, Keycloak, Kafka
+# - Caddy tự động cấp HTTPS SSL (Let's Encrypt)
+# - Tự động nạp Vault, Keycloak (Realm/Client/Roles/Users) và Kong RBAC
+# =============================================================================
+name: clinic_prod
+
+services:
+  # 1. PostgreSQL 16 dùng chung cho cả 3 dịch vụ (tiết kiệm ~1 GB RAM)
+  postgres:
+    image: postgres:16-alpine
+    container_name: clinic-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: clinic_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      TZ: Asia/Ho_Chi_Minh
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=120"]
+    volumes:
+      - clinic_pg_data:/var/lib/postgresql/data
+      - ./database/postgres-init-multi.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+      - ./database/init_database.sql:/opt/clinic-sql/init_database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d clinic_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - clinic-net
+
+  # 2. HashiCorp Vault (tự động nạp secret PostgreSQL mỗi khi khởi động)
+  vault:
+    image: hashicorp/vault:1.15
+    container_name: clinic-vault
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8200:8200"
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-careplus-root-token}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+      DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+    cap_add:
+      - IPC_LOCK
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        vault server -dev -dev-root-token-id="$$VAULT_DEV_ROOT_TOKEN_ID" -dev-listen-address="$$VAULT_DEV_LISTEN_ADDRESS" &
+        VAULT_PID=$$!
+        until vault status >/dev/null 2>&1; do sleep 1; done
+        VAULT_TOKEN="$$VAULT_DEV_ROOT_TOKEN_ID" vault kv put secret/clinic-management \
+          DB_URL="jdbc:postgresql://clinic-postgres:5432/clinic_db" \
+          DB_USERNAME="postgres" \
+          DB_PASSWORD="$$DB_PASSWORD"
+        echo "[Vault Auto-Init] Da nap secrets PostgreSQL thanh cong!"
+        wait $$VAULT_PID
+    networks:
+      - clinic-net
+
+  # 3. Apache Kafka (KRaft mode - tối ưu Heap cho VPS 4 GB)
+  kafka:
+    image: apache/kafka:latest
+    container_name: clinic-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://clinic-kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@clinic-kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: "-Xms192m -Xmx384m"
+    volumes:
+      - clinic_kafka_data:/tmp/kraft-combined-logs
+    networks:
+      - clinic-net
+
+  # 3b. Kafka UI (tắt mặc định để tiết kiệm ~350 MB RAM; bật khi cần bằng: --profile tools up -d kafka-ui)
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: clinic-kafka-ui
+    profiles: ["tools"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: clinic-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: clinic-kafka:9092
+      JAVA_OPTS: "-Xms128m -Xmx256m"
+    depends_on:
+      - kafka
+    networks:
+      - clinic-net
+
+  # 4. Keycloak 24 (IAM / SSO dùng chung clinic-postgres)
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.5
+    container_name: clinic-keycloak
+    restart: unless-stopped
+    command: start --http-enabled=true --proxy-headers=xforwarded
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://clinic-postgres:5432/keycloak_db
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      KC_HOSTNAME: ${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      JAVA_OPTS_APPEND: "-Xms192m -Xmx384m"
+    volumes:
+      - ./keycloak-theme:/opt/keycloak/themes:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - clinic-net
+
+  # 5. Kong Database Migrations
+  kong-migrations:
+    image: kong:3.6
+    container_name: clinic-kong-migrations
+    command: kong migrations bootstrap
+    environment:
+      KONG_DATABASE: postgres
+      KONG_PG_HOST: clinic-postgres
+      KONG_PG_PORT: 5432
+      KONG_PG_USER: postgres
+      KONG_PG_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KONG_PG_DATABASE: kong
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - clinic-net
+
+  # 6. Kong API Gateway (1 worker để tiết kiệm RAM; Admin GUI chỉ mở trên 127.0.0.1)
+  kong:
+    image: kong:3.6
+    container_name: clinic-kong-gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8002:8002"
+    environment:
+      KONG_DATABASE: postgres
+      KONG_PG_HOST: clinic-postgres
+      KONG_PG_PORT: 5432
+      KONG_PG_USER: postgres
+      KONG_PG_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KONG_PG_DATABASE: kong
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_ADMIN_GUI_LISTEN: 0.0.0.0:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kong-migrations:
+        condition: service_completed_successfully
+    networks:
+      - clinic-net
+
+  # 7. Spring Boot Backend + React Frontend
+  clinic-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clinic-app
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: "-Xms192m -Xmx384m -XX:+UseSerialGC"
+      VAULT_URI: http://clinic-vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN:-careplus-root-token}
+      DB_URL: jdbc:postgresql://clinic-postgres:5432/clinic_db
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KEYCLOAK_ISSUER_URI: https://${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}/realms/clinic-realm
+      KEYCLOAK_JWK_SET_URI: http://clinic-keycloak:8080/realms/clinic-realm/protocol/openid-connect/certs
+      KEYCLOAK_INTERNAL_URL: http://clinic-keycloak:8080
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      KAFKA_BOOTSTRAP_SERVERS: clinic-kafka:9092
+      JPA_SHOW_SQL: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_started
+      kafka:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    networks:
+      - clinic-net
+
+  # 8. Tự động khởi tạo Keycloak (Realm/Client/Roles/Users) và Kong RBAC sau khi container lên
+  init-config:
+    image: node:20-alpine
+    container_name: clinic-init-config
+    restart: "no"
+    environment:
+      KEYCLOAK_URL: http://clinic-keycloak:8080
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      APP_URL: https://${APP_DOMAIN:-157.66.100.113.sslip.io}
+      KONG_ADMIN: http://clinic-kong-gateway:8001
+      APP_UPSTREAM: http://clinic-app:8080
+    volumes:
+      - ./setup-keycloak-rbac.js:/scripts/setup-keycloak-rbac.js:ro
+      - ./setup-kong-rbac.js:/scripts/setup-kong-rbac.js:ro
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        echo "=== [Init] Cho Keycloak va Kong san sang... ==="
+        until wget -qO- http://clinic-keycloak:8080/realms/master >/dev/null 2>&1; do echo "Cho Keycloak..."; sleep 3; done
+        until wget -qO- http://clinic-kong-gateway:8001/status >/dev/null 2>&1; do echo "Cho Kong..."; sleep 2; done
+        echo "=== [Init] Chay setup-keycloak-rbac.js ==="
+        node /scripts/setup-keycloak-rbac.js
+        echo "=== [Init] Chay setup-kong-rbac.js ==="
+        node /scripts/setup-kong-rbac.js
+        echo "=== [Init] HOAN TAT KHOI TAO HE THONG! ==="
+    depends_on:
+      - keycloak
+      - kong
+      - clinic-app
+    networks:
+      - clinic-net
+
+  # 9. Caddy Reverse Proxy (tự cấp HTTPS SSL Let's Encrypt)
+  caddy:
+    image: caddy:2-alpine
+    container_name: clinic-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-157.66.100.113.sslip.io}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - kong
+      - keycloak
+    networks:
+      - clinic-net
+
+volumes:
+  clinic_pg_data:
+  clinic_kafka_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  clinic-net:
+    driver: bridge

@@ -42,6 +42,9 @@ public class AccountManagementService {
     @Autowired
     private RolePermissionService rolePermissionService;
 
+    @org.springframework.beans.factory.annotation.Value("${keycloak.server-url:http://localhost:8081}")
+    private String keycloakServerUrl;
+
     @org.springframework.beans.factory.annotation.Value("${keycloak.admin.username:admin}")
     private String keycloakAdminUser;
 
@@ -165,7 +168,7 @@ public class AccountManagementService {
             // 1. Lấy token admin từ Keycloak
             String form = "grant_type=password&client_id=admin-cli&username=" + keycloakAdminUser + "&password=" + keycloakAdminPassword;
             java.net.http.HttpRequest tokenReq = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create("http://localhost:8081/realms/master/protocol/openid-connect/token"))
+                    .uri(java.net.URI.create(keycloakServerUrl + "/realms/master/protocol/openid-connect/token"))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(java.net.http.HttpRequest.BodyPublishers.ofString(form))
                     .build();
@@ -179,7 +182,7 @@ public class AccountManagementService {
             // 2. Đồng bộ quyền hạn (Composite Roles) của từng Realm Role từ Keycloak về MySQL
             try {
                 java.net.http.HttpRequest clientReq = java.net.http.HttpRequest.newBuilder()
-                        .uri(java.net.URI.create("http://localhost:8081/admin/realms/clinic-realm/clients?clientId=clinic-frontend"))
+                        .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/clients?clientId=clinic-frontend"))
                         .header("Authorization", "Bearer " + token)
                         .GET()
                         .build();
@@ -190,7 +193,7 @@ public class AccountManagementService {
                     List<Role> allDbRoles = roleRepository.findAll();
                     for (Role dbRole : allDbRoles) {
                         java.net.http.HttpRequest compReq = java.net.http.HttpRequest.newBuilder()
-                                .uri(java.net.URI.create("http://localhost:8081/admin/realms/clinic-realm/roles/" + dbRole.getCode() + "/composites/clients/" + clientUuid))
+                                .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/roles/" + dbRole.getCode() + "/composites/clients/" + clientUuid))
                                 .header("Authorization", "Bearer " + token)
                                 .GET()
                                 .build();
@@ -211,7 +214,7 @@ public class AccountManagementService {
 
             // 3. Lấy danh sách toàn bộ users từ clinic-realm
             java.net.http.HttpRequest usersReq = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create("http://localhost:8081/admin/realms/clinic-realm/users"))
+                    .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users"))
                     .header("Authorization", "Bearer " + token)
                     .GET()
                     .build();
@@ -238,7 +241,7 @@ public class AccountManagementService {
                 if (userId != null) {
                     try {
                         java.net.http.HttpRequest rolesReq = java.net.http.HttpRequest.newBuilder()
-                                .uri(java.net.URI.create("http://localhost:8081/admin/realms/clinic-realm/users/" + userId + "/role-mappings/realm"))
+                                .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users/" + userId + "/role-mappings/realm"))
                                 .header("Authorization", "Bearer " + token)
                                 .GET()
                                 .build();

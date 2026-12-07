@@ -23,10 +23,10 @@ public class AuditLog {
     @Column(name = "entity_id", length = 50)
     private String entityId;
 
-    @Column(name = "old_data", columnDefinition = "JSON")
+    @Column(name = "old_data", columnDefinition = "TEXT")
     private String oldData;
 
-    @Column(name = "new_data", columnDefinition = "JSON")
+    @Column(name = "new_data", columnDefinition = "TEXT")
     private String newData;
 
     @Column(name = "ip_address", length = 45)

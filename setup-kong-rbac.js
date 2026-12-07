@@ -5,7 +5,8 @@
  * 3. Tạo 13 Gateway Services, 16 Routes và gắn Plugin ACL (Allow / Deny) trực quan cho từng phân hệ.
  */
 
-const KONG_ADMIN = 'http://localhost:8001';
+const KONG_ADMIN = process.env.KONG_ADMIN || 'http://localhost:8001';
+const APP_UPSTREAM = process.env.APP_UPSTREAM || 'http://host.docker.internal:8080';
 
 async function kongReq(path, method = 'GET', body = null) {
   const opts = {
@@ -27,7 +28,7 @@ async function main() {
 
   const statusRes = await kongReq('/status');
   if (statusRes.status !== 200) {
-    console.error('Khong ket noi duoc Kong Admin API tai http://localhost:8001. Hay dam bao Docker container clinic-kong-gateway dang chay!');
+    console.error(`Khong ket noi duoc Kong Admin API tai ${KONG_ADMIN}. Hay dam bao Docker container clinic-kong-gateway dang chay!`);
     process.exit(1);
   }
 
@@ -67,14 +68,14 @@ async function main() {
   const services = [
     {
       name: 'auth-service',
-      url: 'http://host.docker.internal:8080/api/auth',
+      url: `${APP_UPSTREAM}/api/auth`,
       tags: ['security', 'auth'],
       routes: [{ name: 'auth-api-route', paths: ['/api/auth'], strip_path: true }],
       aclAllow: null, // Công khai cho đăng nhập / đăng ký
     },
     {
       name: 'admin-rbac-service',
-      url: 'http://host.docker.internal:8080/api/admin',
+      url: `${APP_UPSTREAM}/api/admin`,
       tags: ['security', 'admin', 'rbac'],
       routes: [
         { name: 'admin-accounts-route', paths: ['/api/admin/accounts'], strip_path: false },
@@ -85,63 +86,63 @@ async function main() {
     },
     {
       name: 'pharmacy-inventory-service',
-      url: 'http://host.docker.internal:8080/api/pharmacy',
+      url: `${APP_UPSTREAM}/api/pharmacy`,
       tags: ['pharmacy', 'inventory', 'rbac'],
       routes: [{ name: 'pharmacy-dispensation-route', paths: ['/api/pharmacy'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'doctor', 'pharmacist'],
     },
     {
       name: 'medical-examination-service',
-      url: 'http://host.docker.internal:8080/api/examinations',
+      url: `${APP_UPSTREAM}/api/examinations`,
       tags: ['clinical', 'doctor', 'rbac'],
       routes: [{ name: 'clinical-examination-route', paths: ['/api/examinations'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'doctor', 'nurse'],
     },
     {
       name: 'billing-payment-service',
-      url: 'http://host.docker.internal:8080/api/billing',
+      url: `${APP_UPSTREAM}/api/billing`,
       tags: ['finance', 'billing', 'rbac'],
       routes: [{ name: 'billing-invoice-route', paths: ['/api/billing'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'cashier'],
     },
     {
       name: 'reception-queue-service',
-      url: 'http://host.docker.internal:8080/api/queue',
+      url: `${APP_UPSTREAM}/api/queue`,
       tags: ['clinical', 'queue', 'rbac'],
       routes: [{ name: 'reception-queue-route', paths: ['/api/queue'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'receptionist', 'doctor', 'nurse'],
     },
     {
       name: 'patient-emr-service',
-      url: 'http://host.docker.internal:8080/api/patients',
+      url: `${APP_UPSTREAM}/api/patients`,
       tags: ['clinical', 'emr', 'rbac'],
       routes: [{ name: 'patient-management-route', paths: ['/api/patients', '/api/medical-records'], strip_path: false }],
       aclAllow: ['admin', 'manager', 'doctor', 'nurse', 'receptionist', 'cashier', 'patient'],
     },
     {
       name: 'appointment-scheduling-service',
-      url: 'http://host.docker.internal:8080/api/appointments',
+      url: `${APP_UPSTREAM}/api/appointments`,
       tags: ['clinical', 'booking'],
       routes: [{ name: 'appointment-booking-route', paths: ['/api/appointments'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'receptionist', 'doctor', 'nurse', 'patient'],
     },
     {
       name: 'staff-scheduling-service',
-      url: 'http://host.docker.internal:8080/api/staff-scheduling',
+      url: `${APP_UPSTREAM}/api/staff-scheduling`,
       tags: ['hr', 'scheduling', 'rbac'],
       routes: [{ name: 'staff-schedule-route', paths: ['/api/staff-scheduling', '/api/departments'], strip_path: false }],
       aclAllow: ['admin', 'manager', 'doctor', 'nurse', 'pharmacist', 'cashier', 'receptionist'],
     },
     {
       name: 'reports-analytics-service',
-      url: 'http://host.docker.internal:8080/api/reports',
+      url: `${APP_UPSTREAM}/api/reports`,
       tags: ['analytics', 'reports', 'rbac'],
       routes: [{ name: 'analytics-report-route', paths: ['/api/reports'], strip_path: true }],
       aclAllow: ['admin', 'manager', 'doctor', 'pharmacist'],
     },
     {
       name: 'careplus-web-portal',
-      url: 'http://host.docker.internal:8080',
+      url: APP_UPSTREAM,
       tags: ['frontend', 'ui'],
       routes: [
         { name: 'web-admin-accounts-route', paths: ['/admin/tai-khoan'], strip_path: false },

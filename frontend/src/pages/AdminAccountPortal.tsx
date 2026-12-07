@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { KEYCLOAK_URL } from '../keycloak'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import type { AuthUser, RoleItem, PermissionItem, MedicalRecordAccessLog } from '../types'
 
@@ -776,7 +777,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                 </p>
               </div>
               <a
-                href="http://localhost:8081/admin/master/console/#/clinic-realm/roles"
+                href={`${KEYCLOAK_URL}/admin/master/console/#/clinic-realm/roles`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-primary"

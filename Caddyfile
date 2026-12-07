@@ -1,0 +1,13 @@
+# =============================================================================
+# Caddy Reverse Proxy - Tự động cấp & gia hạn chứng chỉ HTTPS (Let's Encrypt)
+# =============================================================================
+
+{$APP_DOMAIN:157.66.100.113.sslip.io} {
+    encode gzip zstd
+    reverse_proxy clinic-kong-gateway:8000
+}
+
+{$AUTH_DOMAIN:auth.157.66.100.113.sslip.io} {
+    encode gzip zstd
+    reverse_proxy clinic-keycloak:8080
+}

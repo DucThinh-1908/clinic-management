@@ -40,8 +40,22 @@ services:
     environment:
       VAULT_DEV_ROOT_TOKEN_ID: careplus-root-token
       VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
     cap_add:
       - IPC_LOCK
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        vault server -dev -dev-root-token-id="$$VAULT_DEV_ROOT_TOKEN_ID" -dev-listen-address="$$VAULT_DEV_LISTEN_ADDRESS" &
+        VAULT_PID=$$!
+        until vault status >/dev/null 2>&1; do sleep 1; done
+        VAULT_TOKEN="$$VAULT_DEV_ROOT_TOKEN_ID" vault kv put secret/clinic-management \
+          DB_URL="jdbc:postgresql://localhost:5432/clinic_db" \
+          DB_USERNAME="postgres" \
+          DB_PASSWORD="Tungthinh2002@"
+        echo "[Vault Auto-Init] Da tu dong nap secrets PostgreSQL vao secret/clinic-management!"
+        wait $$VAULT_PID
 
   kong-db:
     image: postgres:15-alpine

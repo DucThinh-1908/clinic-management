@@ -1,6 +1,6 @@
 # Thiết Kế Cơ Sở Dữ Liệu Quản Lý Phòng Khám (Clinic Management Database)
 
-Cơ sở dữ liệu được thiết kế chuẩn hóa bậc 3 (3NF) trên nền tảng **MySQL 8.0+**, hỗ trợ đầy đủ quy trình nghiệp vụ chuyên biệt cho **9 tác nhân** trong hệ thống.
+Cơ sở dữ liệu được thiết kế chuẩn hóa bậc 3 (3NF) trên nền tảng **PostgreSQL 16+**, hỗ trợ đầy đủ quy trình nghiệp vụ chuyên biệt cho **9 tác nhân** trong hệ thống.
 
 ---
 
@@ -69,16 +69,17 @@ Cơ sở dữ liệu được thiết kế chuẩn hóa bậc 3 (3NF) trên nề
 
 ---
 
-## ⚡ Hướng Dẫn Cài Đặt Vào MySQL
+## ⚡ Hướng Dẫn Cài Đặt Vào PostgreSQL 16+
 
-### Cách 1: Chạy bằng dòng lệnh MySQL CLI
-Mở PowerShell hoặc Command Prompt và chạy:
+### Cách 1: Chạy bằng dòng lệnh `psql`
+Mở PowerShell và chạy 2 lệnh sau (nhập mật khẩu user `postgres` khi được hỏi):
 ```powershell
-& "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p < database/init_database.sql
+& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE DATABASE clinic_db;"
+& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -d clinic_db -f database/init_database.sql
 ```
-*(Nhập mật khẩu root của bạn khi được hỏi)*
 
-### Cách 2: Sử dụng MySQL Workbench / DBeaver / Navicat
-1. Mở phần mềm quản lý cơ sở dữ liệu (MySQL Workbench hoặc DBeaver).
-2. Mở file: `e:\UngDung\clinic-management\clinic-management\database\init_database.sql`.
-3. Bấm **Execute (F5)** để tự động tạo database `clinic_db` và nạp toàn bộ dữ liệu mẫu ban đầu.
+### Cách 2: Sử dụng pgAdmin 4 / DBeaver
+1. Mở **pgAdmin 4** (hoặc DBeaver) và kết nối tới PostgreSQL 16 (`localhost:5432`).
+2. Chuột phải vào **Databases** -> **Create -> Database...** -> đặt tên `clinic_db`.
+3. Chuột phải vào `clinic_db` -> **Query Tool**, mở file `database/init_database.sql`.
+4. Bấm **Execute (F5)** để tạo toàn bộ bảng, trigger, index và nạp dữ liệu mẫu ban đầu.

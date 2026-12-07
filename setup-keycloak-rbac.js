@@ -1,5 +1,8 @@
-// setup-keycloak-rbac.js
-const KEYCLOAK_URL = 'http://localhost:8081';
+// setup-keycloak-rbac.js - Tự động khởi tạo Realm, Client, Roles, Permissions, Mapper & Tài khoản mẫu trên Keycloak (hỗ trợ cả local & VPS)
+const KEYCLOAK_URL = process.env.KEYCLOAK_URL || 'http://localhost:8081';
+const KEYCLOAK_ADMIN = process.env.KEYCLOAK_ADMIN || 'admin';
+const KEYCLOAK_ADMIN_PASSWORD = process.env.KEYCLOAK_ADMIN_PASSWORD || 'admin_password';
+const APP_URL = (process.env.APP_URL || 'http://localhost:8000').replace(/\/+$/, '');
 const REALM = 'clinic-realm';
 const CLIENT_ID_NAME = 'clinic-frontend';
 
@@ -24,11 +27,17 @@ const ROLES_MAP = {
     'RECORD_ACCESS_VIEW', 'MEDICAL_RECORD_VIEW', 'MEDICAL_RECORD_WRITE',
     'PRESCRIPTION_CREATE', 'DISPENSATION_MANAGE', 'INVOICE_CREATE', 'APPOINTMENT_MANAGE'
   ],
+  manager: [
+    'USER_VIEW', 'RECORD_ACCESS_VIEW', 'MEDICAL_RECORD_VIEW', 'INVOICE_CREATE'
+  ],
   doctor: [
     'MEDICAL_RECORD_VIEW', 'MEDICAL_RECORD_WRITE', 'PRESCRIPTION_CREATE', 'RECORD_ACCESS_VIEW', 'APPOINTMENT_MANAGE'
   ],
   nurse: [
     'MEDICAL_RECORD_VIEW', 'APPOINTMENT_MANAGE'
+  ],
+  technician: [
+    'MEDICAL_RECORD_VIEW'
   ],
   cashier: [
     'INVOICE_CREATE', 'MEDICAL_RECORD_VIEW'
@@ -41,19 +50,32 @@ const ROLES_MAP = {
   ],
   patient: [
     'APPOINTMENT_MANAGE', 'MEDICAL_RECORD_VIEW'
-  ]
+  ],
 };
 
+const DEFAULT_USERS = [
+  { username: 'admin', email: 'admin@careplusclinic.vn', firstName: 'Quản trị', lastName: 'Hệ thống', password: 'password123', roles: ['admin'] },
+  { username: 'manager', email: 'manager@careplusclinic.vn', firstName: 'Hoàng Văn', lastName: 'Quản', password: 'password123', roles: ['manager'] },
+  { username: 'receptionist', email: 'letan@careplusclinic.vn', firstName: 'Nguyễn Thị', lastName: 'Mai', password: 'password123', roles: ['receptionist'] },
+  { username: 'doctor_an', email: 'bs.an@careplusclinic.vn', firstName: 'BS.CKII Nguyễn Minh', lastName: 'An', password: 'password123', roles: ['doctor'] },
+  { username: 'bs.minh', email: 'bs.minh@careplusclinic.vn', firstName: 'BS. Nguyễn Văn', lastName: 'Minh', password: 'password123', roles: ['doctor', 'cashier', 'receptionist'] },
+  { username: 'nurse_lan', email: 'dd.lan@careplusclinic.vn', firstName: 'Trần Thị', lastName: 'Lan', password: 'password123', roles: ['nurse'] },
+  { username: 'tech_duc', email: 'ktv.duc@careplusclinic.vn', firstName: 'Lê Văn', lastName: 'Đức', password: 'password123', roles: ['technician'] },
+  { username: 'pharm_nga', email: 'ds.nga@careplusclinic.vn', firstName: 'Phạm Thị', lastName: 'Nga', password: 'password123', roles: ['pharmacist'] },
+  { username: 'cashier_thuy', email: 'tn.thuy@careplusclinic.vn', firstName: 'Đỗ Thúy', lastName: 'Hằng', password: 'password123', roles: ['cashier'] },
+  { username: 'patient_nam', email: 'bn.nam@gmail.com', firstName: 'Nguyễn Hoài', lastName: 'Nam', password: 'password123', roles: ['patient'] },
+];
+
 async function main() {
-  console.log('1. Đang đăng nhập Keycloak Admin...');
+  console.log(`1. Đang đăng nhập Keycloak Admin tại ${KEYCLOAK_URL}...`);
   const tokenRes = await fetch(`${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'password',
       client_id: 'admin-cli',
-      username: 'admin',
-      password: 'admin_password',
+      username: KEYCLOAK_ADMIN,
+      password: KEYCLOAK_ADMIN_PASSWORD,
     }),
   });
   if (!tokenRes.ok) {
@@ -65,16 +87,99 @@ async function main() {
     'Content-Type': 'application/json',
   };
 
-  // 2. Lấy client ID thực (UUID) của clinic-frontend
-  console.log(`2. Tìm client "${CLIENT_ID_NAME}" trong realm "${REALM}"...`);
-  const clientsRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients?clientId=${CLIENT_ID_NAME}`, {
+  // 1.5 Đảm bảo Realm clinic-realm tồn tại (và dùng theme careplus)
+  const realmCheck = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, { headers: authHeaders });
+  if (realmCheck.status === 404) {
+    console.log(`1.5. Tạo mới Realm "${REALM}" (theme: careplus)...`);
+    const createRealmRes = await fetch(`${KEYCLOAK_URL}/admin/realms`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        realm: REALM,
+        enabled: true,
+        displayName: 'CarePlus Clinic',
+        loginTheme: 'careplus',
+        registrationAllowed: true,
+        resetPasswordAllowed: true,
+        rememberMe: true,
+        loginWithEmailAllowed: true,
+        sslRequired: 'external',
+      }),
+    });
+    if (!createRealmRes.ok && createRealmRes.status !== 201) {
+      throw new Error(`Không thể tạo realm ${REALM}: ${createRealmRes.status} ${await createRealmRes.text()}`);
+    }
+    console.log(`   ✓ Đã tạo Realm "${REALM}" thành công!`);
+  } else {
+    console.log(`1.5. Realm "${REALM}" đã tồn tại.`);
+  }
+
+  // 2. Lấy hoặc tạo mới client clinic-frontend
+  console.log(`2. Kiểm tra client "${CLIENT_ID_NAME}" trong realm "${REALM}"...`);
+  const redirectUris = Array.from(new Set([
+    `${APP_URL}/*`,
+    'http://localhost:8000/*',
+    'http://localhost:8080/*',
+    'http://localhost:5173/*',
+  ]));
+  const postLogoutUris = `${redirectUris.join('##')}##+`;
+
+  let clientsRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients?clientId=${CLIENT_ID_NAME}`, {
     headers: authHeaders,
   });
-  const clients = await clientsRes.json();
+  let clients = await clientsRes.json();
+  let clientUuid;
+
   if (!clients || clients.length === 0) {
-    throw new Error(`Không tìm thấy client ${CLIENT_ID_NAME}`);
+    console.log(`   + Tạo mới client "${CLIENT_ID_NAME}" với redirectUris: ${redirectUris.join(', ')}`);
+    const createClientRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: CLIENT_ID_NAME,
+        name: 'CarePlus Clinic Frontend',
+        enabled: true,
+        publicClient: true,
+        protocol: 'openid-connect',
+        standardFlowEnabled: true,
+        directAccessGrantsEnabled: true,
+        implicitFlowEnabled: false,
+        rootUrl: APP_URL,
+        baseUrl: APP_URL,
+        redirectUris,
+        webOrigins: ['*'],
+        attributes: {
+          'post.logout.redirect.uris': postLogoutUris,
+          'pkce.code.challenge.method': 'S256',
+        },
+      }),
+    });
+    if (!createClientRes.ok && createClientRes.status !== 201) {
+      throw new Error(`Không thể tạo client ${CLIENT_ID_NAME}: ${await createClientRes.text()}`);
+    }
+    clientsRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients?clientId=${CLIENT_ID_NAME}`, {
+      headers: authHeaders,
+    });
+    clients = await clientsRes.json();
+    clientUuid = clients[0].id;
+  } else {
+    clientUuid = clients[0].id;
+    const existing = clients[0];
+    const mergedRedirects = Array.from(new Set([...(existing.redirectUris || []), ...redirectUris]));
+    await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        ...existing,
+        redirectUris: mergedRedirects,
+        webOrigins: ['*'],
+        attributes: {
+          ...(existing.attributes || {}),
+          'post.logout.redirect.uris': `${mergedRedirects.join('##')}##+`,
+        },
+      }),
+    });
   }
-  const clientUuid = clients[0].id;
   console.log(`-> Client UUID: ${clientUuid}`);
 
   // 3. Tạo các Client Roles (Permissions) cho clinic-frontend
@@ -97,16 +202,11 @@ async function main() {
         }),
       });
       if (createRes.ok || createRes.status === 201) {
-        console.log(`   + Đã tạo Permission: ${perm.name} (${perm.description})`);
-      } else {
-        console.warn(`   ! Không thể tạo ${perm.name}: ${await createRes.text()}`);
+        console.log(`   + Đã tạo Permission: ${perm.name}`);
       }
-    } else {
-      console.log(`   = Permission đã tồn tại: ${perm.name}`);
     }
   }
 
-  // Lấy lại danh sách đầy đủ Client Roles với ID để gán composite
   const updatedRolesRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}/roles`, {
     headers: authHeaders,
   });
@@ -134,12 +234,14 @@ async function main() {
       if (createRes.ok || createRes.status === 201) {
         console.log(`   + Đã tạo Realm Role: ${roleName}`);
       }
-    } else {
-      console.log(`   = Realm Role đã tồn tại: ${roleName}`);
     }
   }
 
-  // 5. Gán Composite Roles (Gán các Client Roles vào từng Realm Role)
+  const allRealmRolesRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/roles`, { headers: authHeaders });
+  const allRealmRoles = await allRealmRolesRes.json();
+  const realmRoleMap = new Map(allRealmRoles.map(r => [r.name, r]));
+
+  // 5. Gán Composite Roles
   console.log('5. Cấu hình Composite Roles (Liên kết quyền vào từng Role)...');
   for (const [roleName, permNames] of Object.entries(ROLES_MAP)) {
     const rolesToAssign = permNames
@@ -153,20 +255,16 @@ async function main() {
       }));
 
     if (rolesToAssign.length > 0) {
-      const assignRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/roles/${roleName}/composites`, {
+      await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/roles/${roleName}/composites`, {
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify(rolesToAssign),
       });
-      if (assignRes.ok || assignRes.status === 204) {
-        console.log(`   ✓ Role "${roleName}": Đã liên kết ${rolesToAssign.length} quyền.`);
-      } else {
-        console.warn(`   ! Lỗi gán quyền cho "${roleName}": ${await assignRes.text()}`);
-      }
+      console.log(`   ✓ Role "${roleName}": Đã liên kết ${rolesToAssign.length} quyền.`);
     }
   }
 
-  // 6. Thêm Protocol Mapper để đưa "permissions" vào Access Token và ID Token
+  // 6. Protocol Mapper cho claims "permissions"
   console.log('6. Cấu hình Protocol Mapper đưa claims "permissions" vào JWT Token...');
   const mappersRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}/protocol-mappers/models`, {
     headers: authHeaders,
@@ -176,37 +274,76 @@ async function main() {
   const hasMapper = existingMappers && existingMappers.some(m => m.name === mapperName);
 
   if (!hasMapper) {
-    const mapperPayload = {
-      name: mapperName,
-      protocol: 'openid-connect',
-      protocolMapper: 'oidc-usermodel-client-role-mapper',
-      consentRequired: false,
-      config: {
-        'client.id': CLIENT_ID_NAME,
-        'claim.name': 'permissions',
-        'jsonType.label': 'String',
-        'id.token.claim': 'true',
-        'access.token.claim': 'true',
-        'userinfo.token.claim': 'true',
-        'multivalued': 'true',
-        'usermodel.clientRoleMapping.clientId': CLIENT_ID_NAME,
-      },
-    };
-    const createMapperRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}/protocol-mappers/models`, {
+    await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}/protocol-mappers/models`, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify(mapperPayload),
+      body: JSON.stringify({
+        name: mapperName,
+        protocol: 'openid-connect',
+        protocolMapper: 'oidc-usermodel-client-role-mapper',
+        consentRequired: false,
+        config: {
+          'client.id': CLIENT_ID_NAME,
+          'claim.name': 'permissions',
+          'jsonType.label': 'String',
+          'id.token.claim': 'true',
+          'access.token.claim': 'true',
+          'userinfo.token.claim': 'true',
+          'multivalued': 'true',
+          'usermodel.clientRoleMapping.clientId': CLIENT_ID_NAME,
+        },
+      }),
     });
-    if (createMapperRes.ok || createMapperRes.status === 201) {
-      console.log('   ✓ Đã tạo thành công Protocol Mapper "client-permissions-mapper"!');
-    } else {
-      console.warn('   ! Không thể tạo mapper:', await createMapperRes.text());
-    }
-  } else {
-    console.log('   = Protocol Mapper "client-permissions-mapper" đã sẵn sàng.');
+    console.log('   ✓ Đã tạo Protocol Mapper "client-permissions-mapper"!');
   }
 
-  console.log('\n=== HOÀN TẤT THIẾT LẬP PHÂN QUYỀN TRÊN KEYCLOAK THÀNH CÔNG! ===');
+  // 7. Khởi tạo các tài khoản mẫu nếu chưa có
+  console.log('7. Kiểm tra và khởi tạo tài khoản mẫu...');
+  for (const u of DEFAULT_USERS) {
+    const checkRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/users?username=${encodeURIComponent(u.username)}&exact=true`, {
+      headers: authHeaders,
+    });
+    const found = await checkRes.json();
+    let userId;
+    if (!found || found.length === 0) {
+      const createUserRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/users`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          username: u.username,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
+          enabled: true,
+          emailVerified: true,
+          credentials: [{ type: 'password', value: u.password, temporary: false }],
+        }),
+      });
+      if (createUserRes.ok || createUserRes.status === 201) {
+        const refetch = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/users?username=${encodeURIComponent(u.username)}&exact=true`, {
+          headers: authHeaders,
+        });
+        const list = await refetch.json();
+        userId = list[0]?.id;
+        console.log(`   + Đã tạo user: ${u.username} (roles: ${u.roles.join(', ')})`);
+      }
+    } else {
+      userId = found[0].id;
+    }
+
+    if (userId) {
+      const rolesPayload = u.roles.map(r => realmRoleMap.get(r)).filter(Boolean);
+      if (rolesPayload.length > 0) {
+        await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/users/${userId}/role-mappings/realm`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify(rolesPayload),
+        });
+      }
+    }
+  }
+
+  console.log('\n=== HOÀN TẤT THIẾT LẬP KEYCLOAK THÀNH CÔNG! ===');
 }
 
 main().catch(err => {

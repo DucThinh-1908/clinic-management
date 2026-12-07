@@ -1,9 +1,15 @@
 import Keycloak from 'keycloak-js'
 
+export const KEYCLOAK_URL =
+  import.meta.env.VITE_KEYCLOAK_URL ||
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+    ? 'http://localhost:8081'
+    : `${window.location.protocol}//auth.${window.location.hostname}`)
+
 const keycloak = new Keycloak({
-  url: 'http://localhost:8081',      // Địa chỉ máy chủ Keycloak
-  realm: 'clinic-realm',             // Tên Realm đã tạo ở Bước 1
-  clientId: 'clinic-frontend',       // Client ID đã tạo ở Bước 2
+  url: KEYCLOAK_URL,
+  realm: 'clinic-realm',
+  clientId: 'clinic-frontend',
 })
 
 export default keycloak

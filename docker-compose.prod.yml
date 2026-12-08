@@ -177,6 +177,7 @@ services:
 
   # 7. Spring Boot Backend + React Frontend
   clinic-app:
+    image: ${APP_IMAGE:-clinic-app:local}
     build:
       context: .
       dockerfile: Dockerfile

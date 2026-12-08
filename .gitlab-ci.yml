@@ -1,0 +1,105 @@
+# =============================================================================
+# GITLAB CI/CD PIPELINE - CAREPLUS CLINIC MANAGEMENT
+# Quy trình 3 giai đoạn chuẩn doanh nghiệp:
+#   1. test   : Kiểm tra build Frontend (React/TS) & biên dịch Backend (Java 21)
+#   2. build  : Build Docker Image đẩy lên GitLab Container Registry
+#   3. deploy : Tự động cập nhật container clinic-app trên VPS qua SSH
+# =============================================================================
+
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  IMAGE_TAG: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+  IMAGE_LATEST: "$CI_REGISTRY_IMAGE:latest"
+
+# -----------------------------------------------------------------------------
+# STAGE 1: CI - KIỂM TRA LỖI CODE FRONTEND & BACKEND
+# -----------------------------------------------------------------------------
+test-frontend:
+  stage: test
+  image: node:20-alpine
+  cache:
+    key: "frontend-npm-$CI_COMMIT_REF_SLUG"
+    paths:
+      - frontend/node_modules/
+  script:
+    - cd frontend
+    - npm ci
+    - npm run build
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "feature/kafka"'
+
+test-backend:
+  stage: test
+  image: maven:3.9-eclipse-temurin-21-alpine
+  cache:
+    key: "backend-maven-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .m2/repository/
+  script:
+    - mvn -B test-compile
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "feature/kafka"'
+
+# -----------------------------------------------------------------------------
+# STAGE 2: BUILD & PUSH DOCKER IMAGE LÊN GITLAB CONTAINER REGISTRY
+# -----------------------------------------------------------------------------
+build-image:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script:
+    - docker build --pull -t "$IMAGE_TAG" -t "$IMAGE_LATEST" .
+    - docker push "$IMAGE_TAG"
+    - docker push "$IMAGE_LATEST"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "feature/kafka"'
+
+# -----------------------------------------------------------------------------
+# STAGE 3: CD - TỰ ĐỘNG DEPLOY LÊN VPS (157.66.100.113)
+# -----------------------------------------------------------------------------
+deploy-vps:
+  stage: deploy
+  image: alpine:3.20
+  environment:
+    name: production
+    url: https://157.66.100.113.sslip.io
+  before_script:
+    - apk add --no-cache openssh-client
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - |
+      if [ -f "$VPS_SSH_KEY" ]; then
+        tr -d '\r' < "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+      else
+        printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
+      fi
+    - chmod 600 ~/.ssh/id_deploy
+    - ssh-keyscan -p "${VPS_PORT:-22}" "$VPS_HOST" >> ~/.ssh/known_hosts
+  script:
+    - |
+      ssh -i ~/.ssh/id_deploy -p "${VPS_PORT:-22}" "${VPS_USER}@${VPS_HOST}" "
+        set -e
+        cd /opt/clinic-management
+        git fetch origin || true
+        echo '${CI_REGISTRY_PASSWORD}' | docker login -u '${CI_REGISTRY_USER}' --password-stdin '${CI_REGISTRY}'
+        docker pull '${IMAGE_TAG}'
+        grep -v '^APP_IMAGE=' .env.prod > .env.prod.tmp || true
+        echo 'APP_IMAGE=${IMAGE_TAG}' >> .env.prod.tmp
+        mv .env.prod.tmp .env.prod
+        docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-build clinic-app
+        docker image prune -f
+        echo '=== DEPLOY THANH CONG PHIEN BAN ${CI_COMMIT_SHORT_SHA} ==='
+      "
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "feature/kafka"'

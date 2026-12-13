@@ -120,6 +120,32 @@ public class PatientController {
     }
 
     /**
+     * Bệnh nhân tự tạo / hoàn tất hồ sơ cá nhân sau khi đăng nhập Google
+     */
+    @PostMapping("/profile/me")
+    public ResponseEntity<?> saveMyProfile(
+            @RequestBody UpdatePatientRequest request,
+            @RequestParam(required = false) Long userId,
+            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
+            HttpServletRequest servletRequest) {
+        try {
+            Long actorId = resolveRequesterId(userId, requesterIdHeader);
+            if (actorId == null) {
+                return errorResponse(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để cập nhật hồ sơ cá nhân.");
+            }
+            String ipAddress = servletRequest.getRemoteAddr();
+            PatientDetailDto saved = patientManagementService.saveMyPatientProfile(actorId, request, ipAddress);
+            return ResponseEntity.ok(saved);
+        } catch (SecurityException e) {
+            return errorResponse(HttpStatus.FORBIDDEN, e.getMessage());
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return errorResponse(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Lỗi lưu hồ sơ bệnh nhân: " + e.getMessage());
+        }
+    }
+
+    /**
      * UC-BN03: Cập nhật thông tin hành chính bệnh nhân
      */
     @PutMapping("/{id}")

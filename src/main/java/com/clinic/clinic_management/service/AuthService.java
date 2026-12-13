@@ -456,7 +456,7 @@ public class AuthService {
         return new LoginResponse(true, "Cập nhật tên hiển thị thành công!", null, toUserSummary(saved));
     }
 
-    private void syncNameToKeycloak(String email, String fullName) {
+    public void syncNameToKeycloak(String email, String fullName) {
         if (email == null || email.isBlank() || fullName == null || fullName.isBlank()) {
             return;
         }

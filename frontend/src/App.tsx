@@ -41,9 +41,7 @@ function AppContent() {
   const [modalOpen, setModalOpen] = useState(false)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
-  const [quickDisplayName, setQuickDisplayName] = useState('')
-  const [quickNameError, setQuickNameError] = useState('')
-  const [savingQuickName, setSavingQuickName] = useState(false)
+  const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false)
   const [selectedSpecialty, setSelectedSpecialty] = useState('')
 
   // Current logged in user
@@ -127,41 +125,36 @@ function AppContent() {
     localStorage.setItem('clinic_auth_token', token)
   }
 
-  // Lưu tên hiển thị cho tài khoản Google chưa đặt tên
-  const handleQuickSaveDisplayName = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!currentUser) return
-    const trimmed = quickDisplayName.trim()
-    if (trimmed.length < 2) {
-      setQuickNameError('Vui lòng nhập tên hiển thị tối thiểu 2 ký tự.')
+  // Tự động kiểm tra hồ sơ bệnh nhân; nếu chưa có hồ sơ thì mở thẳng form chỉnh sửa thông tin bắt buộc
+  useEffect(() => {
+    if (!currentUser || !currentUser.id || isLoginRoute) return
+    const roles = (currentUser.roles || []).map((r) => r.toLowerCase())
+    const staffUser = roles.some((r) =>
+      ['admin', 'manager', 'receptionist', 'doctor', 'nurse', 'technician', 'pharmacist', 'cashier'].includes(r)
+    )
+    if (staffUser) {
+      setForceProfileOnboarding(false)
       return
     }
-    if (trimmed.includes('@')) {
-      setQuickNameError('Vui lòng nhập tên hiển thị thay vì địa chỉ email.')
-      return
-    }
-    setQuickNameError('')
-    setSavingQuickName(true)
-    try {
-      const res = await fetch('/api/auth/display-name', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUser.id, displayName: trimmed }),
+
+    let cancelled = false
+    fetch(`/api/patients/profile/me?userId=${currentUser.id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return
+        if (data && data.exists === false) {
+          setForceProfileOnboarding(true)
+          setProfileOpen(true)
+        } else if (data && data.id) {
+          setForceProfileOnboarding(false)
+        }
       })
-      const data = await res.json()
-      if (res.ok && data.success && data.user) {
-        setCurrentUser(data.user)
-        localStorage.setItem('clinic_auth_user', JSON.stringify(data.user))
-        setQuickDisplayName('')
-      } else {
-        setQuickNameError(data.message || 'Không thể lưu tên hiển thị.')
-      }
-    } catch {
-      setQuickNameError('Lỗi kết nối máy chủ. Vui lòng thử lại.')
-    } finally {
-      setSavingQuickName(false)
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
     }
-  }
+  }, [currentUser?.id, isLoginRoute])
 
   // Đăng xuất
   const handleLogout = async () => {
@@ -685,78 +678,27 @@ function AppContent() {
         {/* Modal Thông tin cá nhân */}
         <UserProfileModal
           isOpen={profileOpen}
-          onClose={() => setProfileOpen(false)}
+          onClose={() => {
+            if (!forceProfileOnboarding) setProfileOpen(false)
+          }}
           currentUser={currentUser}
           onOpenChangePassword={() => setChangePasswordOpen(true)}
+          forceOnboarding={forceProfileOnboarding}
+          onProfileSaved={(updatedFullName, updatedPhone, updatedEmail) => {
+            setForceProfileOnboarding(false)
+            setProfileOpen(false)
+            if (currentUser) {
+              const updatedUser: AuthUser = {
+                ...currentUser,
+                username: updatedFullName || currentUser.username,
+                phone: updatedPhone || currentUser.phone,
+                email: updatedEmail || currentUser.email,
+              }
+              setCurrentUser(updatedUser)
+              localStorage.setItem('clinic_auth_user', JSON.stringify(updatedUser))
+            }
+          }}
         />
-
-        {/* Modal yêu cầu nhập tên hiển thị nếu đăng nhập Google lần đầu */}
-        {!isLoginRoute && currentUser && currentUser.username.includes('@') && (
-          <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(15, 23, 42, 0.65)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1000,
-              padding: '16px',
-            }}
-          >
-            <form
-              onSubmit={handleQuickSaveDisplayName}
-              style={{
-                background: '#ffffff',
-                borderRadius: '16px',
-                padding: '32px 28px',
-                maxWidth: '420px',
-                width: '100%',
-                boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
-              }}
-            >
-              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.1em', marginBottom: '8px' }}>
-                HOÀN TẤT HỒ SƠ
-              </div>
-              <h3 style={{ margin: '0 0 8px', fontSize: '20px', color: 'var(--ink)' }}>
-                Đặt tên hiển thị của bạn
-              </h3>
-              <p style={{ margin: '0 0 18px', fontSize: '14px', color: 'var(--muted)', lineHeight: 1.5 }}>
-                Nhập họ tên ngắn gọn để hiển thị gọn đẹp trên thanh menu và khi đặt lịch khám.
-              </p>
-              {quickNameError && (
-                <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '13px' }}>
-                  {quickNameError}
-                </div>
-              )}
-              <input
-                type="text"
-                autoFocus
-                maxLength={30}
-                value={quickDisplayName}
-                onChange={(e) => setQuickDisplayName(e.target.value)}
-                placeholder="Ví dụ: Nguyễn Đức Thịnh"
-                style={{
-                  width: '100%',
-                  padding: '12px 14px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border)',
-                  fontSize: '15px',
-                  marginBottom: '16px',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <button
-                type="submit"
-                disabled={savingQuickName}
-                className="btn btn-primary"
-                style={{ width: '100%' }}
-              >
-                {savingQuickName ? 'Đang lưu...' : 'Lưu tên hiển thị'}
-              </button>
-            </form>
-          </div>
-        )}
       </div>
     </>
   )

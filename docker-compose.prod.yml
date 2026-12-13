@@ -119,8 +119,6 @@ services:
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
       JAVA_OPTS_APPEND: "-Xms192m -Xmx384m"
-    volumes:
-      - ./keycloak-theme:/opt/keycloak/themes:ro
     depends_on:
       postgres:
         condition: service_healthy

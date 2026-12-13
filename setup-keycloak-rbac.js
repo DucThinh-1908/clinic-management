@@ -87,10 +87,10 @@ async function main() {
     'Content-Type': 'application/json',
   };
 
-  // 1.5 Đảm bảo Realm clinic-realm tồn tại (và dùng theme careplus)
+  // 1.5 Đảm bảo Realm clinic-realm tồn tại (dùng theme mặc định của Keycloak)
   const realmCheck = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, { headers: authHeaders });
   if (realmCheck.status === 404) {
-    console.log(`1.5. Tạo mới Realm "${REALM}" (theme: careplus)...`);
+    console.log(`1.5. Tạo mới Realm "${REALM}"...`);
     const createRealmRes = await fetch(`${KEYCLOAK_URL}/admin/realms`, {
       method: 'POST',
       headers: authHeaders,
@@ -98,7 +98,6 @@ async function main() {
         realm: REALM,
         enabled: true,
         displayName: 'CarePlus Clinic',
-        loginTheme: 'careplus',
         registrationAllowed: true,
         resetPasswordAllowed: true,
         rememberMe: true,
@@ -111,7 +110,12 @@ async function main() {
     }
     console.log(`   ✓ Đã tạo Realm "${REALM}" thành công!`);
   } else {
-    console.log(`1.5. Realm "${REALM}" đã tồn tại.`);
+    await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({ loginTheme: 'keycloak' }),
+    });
+    console.log(`1.5. Realm "${REALM}" đã tồn tại (đã đặt theme mặc định).`);
   }
 
   // 2. Lấy hoặc tạo mới client clinic-frontend

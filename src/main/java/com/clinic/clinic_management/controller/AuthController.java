@@ -128,6 +128,23 @@ public class AuthController {
         }
     }
 
+    @PostMapping("/display-name")
+    public ResponseEntity<?> updateDisplayName(@RequestBody Map<String, Object> payload, HttpServletRequest request) {
+        try {
+            Object rawUserId = payload.get("userId");
+            Long userId = rawUserId instanceof Number ? ((Number) rawUserId).longValue()
+                    : (rawUserId != null ? Long.parseLong(rawUserId.toString()) : null);
+            String displayName = (String) payload.get("displayName");
+            LoginResponse response = authService.updateDisplayName(userId, displayName, getClientIp(request));
+            if (!response.isSuccess()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", response.getMessage()));
+            }
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
         private String getClientIp(HttpServletRequest request) {
         String xf = request.getHeader("X-Forwarded-For");
         if (xf != null && !xf.isEmpty()) {

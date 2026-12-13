@@ -11,8 +11,6 @@ import { AboutPage } from './pages/AboutPage'
 import { ContactPage } from './pages/ContactPage'
 import { ServicesPage } from './pages/ServicesPage'
 import { LoginPage } from './pages/LoginPage'
-import { RegisterPage } from './pages/RegisterPage'
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage'
 import { AdminAccountPortal } from './pages/AdminAccountPortal'
 import { PatientManagementPage } from './pages/PatientManagementPage'
 import { StaffSchedulingPage } from './pages/StaffSchedulingPage'
@@ -37,10 +35,15 @@ function ScrollToTop() {
   return null
 }
 
-function App() {
+function AppContent() {
+  const { pathname } = useLocation()
+  const isLoginRoute = pathname === '/dang-nhap' || pathname === '/login'
   const [modalOpen, setModalOpen] = useState(false)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [quickDisplayName, setQuickDisplayName] = useState('')
+  const [quickNameError, setQuickNameError] = useState('')
+  const [savingQuickName, setSavingQuickName] = useState(false)
   const [selectedSpecialty, setSelectedSpecialty] = useState('')
 
   // Current logged in user
@@ -124,6 +127,42 @@ function App() {
     localStorage.setItem('clinic_auth_token', token)
   }
 
+  // Lưu tên hiển thị cho tài khoản Google chưa đặt tên
+  const handleQuickSaveDisplayName = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!currentUser) return
+    const trimmed = quickDisplayName.trim()
+    if (trimmed.length < 2) {
+      setQuickNameError('Vui lòng nhập tên hiển thị tối thiểu 2 ký tự.')
+      return
+    }
+    if (trimmed.includes('@')) {
+      setQuickNameError('Vui lòng nhập tên hiển thị thay vì địa chỉ email.')
+      return
+    }
+    setQuickNameError('')
+    setSavingQuickName(true)
+    try {
+      const res = await fetch('/api/auth/display-name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: currentUser.id, displayName: trimmed }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success && data.user) {
+        setCurrentUser(data.user)
+        localStorage.setItem('clinic_auth_user', JSON.stringify(data.user))
+        setQuickDisplayName('')
+      } else {
+        setQuickNameError(data.message || 'Không thể lưu tên hiển thị.')
+      }
+    } catch {
+      setQuickNameError('Lỗi kết nối máy chủ. Vui lòng thử lại.')
+    } finally {
+      setSavingQuickName(false)
+    }
+  }
+
   // Đăng xuất
   const handleLogout = async () => {
     if (currentUser) {
@@ -177,17 +216,19 @@ function App() {
   }
 
   return (
-    <BrowserRouter>
+    <>
       <ScrollToTop />
       <div className="app-root">
-        {!isStaff && <Topbar />}
-        <Navbar
-          currentUser={currentUser}
-          onOpenAppointment={() => handleOpenAppointment()}
-          onLogout={handleLogout}
-          onOpenChangePassword={() => setChangePasswordOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
-        />
+        {!isLoginRoute && !isStaff && <Topbar />}
+        {!isLoginRoute && (
+          <Navbar
+            currentUser={currentUser}
+            onOpenAppointment={() => handleOpenAppointment()}
+            onLogout={handleLogout}
+            onOpenChangePassword={() => setChangePasswordOpen(true)}
+            onOpenProfile={() => setProfileOpen(true)}
+          />
+        )}
 
         <main className="main-content">
           <Routes>
@@ -287,14 +328,10 @@ function App() {
             {/* Đăng nhập */}
             <Route path="/dang-nhap" element={<LoginPage onLoginSuccess={handleLoginSuccess} />} />
             <Route path="/login" element={<LoginPage onLoginSuccess={handleLoginSuccess} />} />
-
-            {/* Đăng ký */}
-            <Route path="/dang-ky" element={<RegisterPage onRegisterSuccess={handleLoginSuccess} />} />
-            <Route path="/register" element={<RegisterPage onRegisterSuccess={handleLoginSuccess} />} />
-
-            {/* Quên & Đặt lại mật khẩu */}
-            <Route path="/quen-mat-khau" element={<ForgotPasswordPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/dang-ky" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/register" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/quen-mat-khau" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/forgot-password" element={<Navigate to="/dang-nhap" replace />} />
 
             {/* Quản lý hồ sơ bệnh nhân */}
             <Route
@@ -614,7 +651,7 @@ function App() {
           </Routes>
         </main>
 
-        {!isStaff ? (
+        {!isLoginRoute && (!isStaff ? (
           <Footer />
         ) : (
           <footer
@@ -629,7 +666,7 @@ function App() {
           >
             Phần mềm Quản lý Phòng khám Đa khoa CarePlus Clinic &bull; Hệ thống vận hành nội bộ
           </footer>
-        )}
+        ))}
 
         <AppointmentModal
           isOpen={modalOpen}
@@ -652,7 +689,83 @@ function App() {
           currentUser={currentUser}
           onOpenChangePassword={() => setChangePasswordOpen(true)}
         />
+
+        {/* Modal yêu cầu nhập tên hiển thị nếu đăng nhập Google lần đầu */}
+        {!isLoginRoute && currentUser && currentUser.username.includes('@') && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.65)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 1000,
+              padding: '16px',
+            }}
+          >
+            <form
+              onSubmit={handleQuickSaveDisplayName}
+              style={{
+                background: '#ffffff',
+                borderRadius: '16px',
+                padding: '32px 28px',
+                maxWidth: '420px',
+                width: '100%',
+                boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+              }}
+            >
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.1em', marginBottom: '8px' }}>
+                HOÀN TẤT HỒ SƠ
+              </div>
+              <h3 style={{ margin: '0 0 8px', fontSize: '20px', color: 'var(--ink)' }}>
+                Đặt tên hiển thị của bạn
+              </h3>
+              <p style={{ margin: '0 0 18px', fontSize: '14px', color: 'var(--muted)', lineHeight: 1.5 }}>
+                Nhập họ tên ngắn gọn để hiển thị gọn đẹp trên thanh menu và khi đặt lịch khám.
+              </p>
+              {quickNameError && (
+                <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '13px' }}>
+                  {quickNameError}
+                </div>
+              )}
+              <input
+                type="text"
+                autoFocus
+                maxLength={30}
+                value={quickDisplayName}
+                onChange={(e) => setQuickDisplayName(e.target.value)}
+                placeholder="Ví dụ: Nguyễn Đức Thịnh"
+                style={{
+                  width: '100%',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border)',
+                  fontSize: '15px',
+                  marginBottom: '16px',
+                  boxSizing: 'border-box',
+                }}
+              />
+              <button
+                type="submit"
+                disabled={savingQuickName}
+                className="btn btn-primary"
+                style={{ width: '100%' }}
+              >
+                {savingQuickName ? 'Đang lưu...' : 'Lưu tên hiển thị'}
+              </button>
+            </form>
+          </div>
+        )}
       </div>
+    </>
+  )
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AppContent />
     </BrowserRouter>
   )
 }

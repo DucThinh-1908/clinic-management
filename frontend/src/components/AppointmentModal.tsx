@@ -138,14 +138,9 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
               Quý khách cần đăng nhập tài khoản vào hệ thống trước khi đăng ký lịch khám bệnh trực tuyến.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
-                <Link to="/dang-nhap" className="btn btn-primary" onClick={onClose} style={{ flex: 1, textAlign: 'center' }}>
-                  Đăng nhập ngay
-                </Link>
-                <Link to="/dang-ky" className="btn btn-outline" onClick={onClose} style={{ flex: 1, textAlign: 'center' }}>
-                  Đăng ký mới
-                </Link>
-              </div>
+              <Link to="/dang-nhap" className="btn btn-primary" onClick={onClose} style={{ width: '100%', textAlign: 'center' }}>
+                Tiếp tục với Google
+              </Link>
               <button type="button" className="btn btn-light btn-sm" onClick={onClose} style={{ width: '100%', color: 'var(--muted)' }}>
                 Để sau
               </button>

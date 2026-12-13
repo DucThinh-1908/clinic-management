@@ -8,6 +8,7 @@ import com.clinic.clinic_management.entity.Role;
 import com.clinic.clinic_management.entity.User;
 import com.clinic.clinic_management.repository.AuditLogRepository;
 import com.clinic.clinic_management.repository.PasswordResetTokenRepository;
+import com.clinic.clinic_management.repository.PatientRepository;
 import com.clinic.clinic_management.repository.PermissionRepository;
 import com.clinic.clinic_management.repository.RoleRepository;
 import com.clinic.clinic_management.repository.UserRepository;
@@ -39,6 +40,18 @@ public class AuthService {
 
     @Autowired
     private AuditLogRepository auditLogRepository;
+
+    @Autowired
+    private PatientRepository patientRepository;
+
+    @org.springframework.beans.factory.annotation.Value("${keycloak.server-url:http://localhost:8081}")
+    private String keycloakServerUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${keycloak.admin.username:admin}")
+    private String keycloakAdminUser;
+
+    @org.springframework.beans.factory.annotation.Value("${keycloak.admin.password:admin_password}")
+    private String keycloakAdminPassword;
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
@@ -325,18 +338,26 @@ public class AuthService {
         }
 
         String cleanUsername = username.trim();
-        // 1. Kiểm tra xem user này đã tồn tại trong database MySQL chưa
+        String cleanEmail = (email != null && !email.trim().isEmpty()) ? email.trim() : null;
+
+        // 1. Tìm user theo username trước; nếu đã đổi tên hiển thị thì tìm theo email để không tạo trùng tài khoản
         Optional<User> userOpt = userRepository.findByUsername(cleanUsername);
+        if (userOpt.isEmpty() && cleanEmail != null) {
+            userOpt = userRepository.findByEmail(cleanEmail);
+        }
 
         User user;
         if (userOpt.isPresent()) {
             user = userOpt.get();
+            if (user.getEmail() == null && cleanEmail != null) {
+                user.setEmail(cleanEmail);
+            }
         } else {
             // 2. Nếu chưa có, tự động tạo mới người dùng nội bộ (Just-In-Time Provisioning)
             user = new User();
             user.setUsername(cleanUsername);
             user.setPasswordHash("OAUTH2_KEYCLOAK_MANAGED"); // Mật khẩu do Keycloak quản lý
-            user.setEmail(email != null && !email.trim().isEmpty() ? email.trim() : null);
+            user.setEmail(cleanEmail);
             user.setIsActive(true);
             user.setIsVerified(true);
             user.setCreatedAt(LocalDateTime.now());
@@ -345,27 +366,32 @@ public class AuthService {
         user.setUpdatedAt(LocalDateTime.now());
         user.setLastLoginAt(LocalDateTime.now());
 
-        // 3. Đồng bộ vai trò và quyền hạn từ Keycloak vào MySQL (Ghi đè chính xác, không cộng dồn quyền cũ)
+        // 3. Đồng bộ vai trò và quyền hạn từ Keycloak vào PostgreSQL (Ghi đè chính xác; mặc định gán patient cho user Google mới)
+        Set<Role> roles = new HashSet<>();
         if (keycloakRoles != null) {
-            Set<Role> roles = new HashSet<>();
             for (String roleCode : keycloakRoles) {
                 roleRepository.findByCode(roleCode.toLowerCase()).ifPresent(roles::add);
             }
-            if (keycloakPermissions != null && roles.size() == 1) {
-                Role singleRole = roles.iterator().next();
-                Set<Permission> exactPerms = new HashSet<>();
-                for (String permCode : keycloakPermissions) {
-                    permissionRepository.findByCode(permCode.trim().toUpperCase()).ifPresent(exactPerms::add);
-                }
+        }
+        if (roles.isEmpty()) {
+            roleRepository.findByCode("patient").ifPresent(roles::add);
+        }
+        if (keycloakPermissions != null && !keycloakPermissions.isEmpty() && roles.size() == 1) {
+            Role singleRole = roles.iterator().next();
+            Set<Permission> exactPerms = new HashSet<>();
+            for (String permCode : keycloakPermissions) {
+                permissionRepository.findByCode(permCode.trim().toUpperCase()).ifPresent(exactPerms::add);
+            }
+            if (!exactPerms.isEmpty()) {
                 singleRole.setPermissions(exactPerms);
                 roleRepository.save(singleRole);
             }
-            if (user.getRoles() == null) {
-                user.setRoles(new HashSet<>(roles));
-            } else {
-                user.getRoles().clear();
-                user.getRoles().addAll(roles);
-            }
+        }
+        if (user.getRoles() == null) {
+            user.setRoles(new HashSet<>(roles));
+        } else {
+            user.getRoles().clear();
+            user.getRoles().addAll(roles);
         }
 
         User savedUser = userRepository.save(user);
@@ -380,6 +406,104 @@ public class AuthService {
             summary.setPermissions(new HashSet<>(keycloakPermissions));
         }
         return new LoginResponse(true, "Đồng bộ tài khoản thành công", null, summary);
+    }
+
+    @Transactional
+    public LoginResponse updateDisplayName(Long userId, String displayName, String ipAddress) {
+        if (userId == null) {
+            return new LoginResponse(false, "Thiếu thông tin tài khoản.", null, null);
+        }
+        if (displayName == null || displayName.trim().length() < 2) {
+            return new LoginResponse(false, "Tên hiển thị phải có ít nhất 2 ký tự.", null, null);
+        }
+        String cleanName = displayName.trim();
+        if (cleanName.length() > 30) {
+            return new LoginResponse(false, "Tên hiển thị tối đa 30 ký tự để hiển thị gọn gàng.", null, null);
+        }
+        if (cleanName.contains("@")) {
+            return new LoginResponse(false, "Vui lòng nhập tên hiển thị thay vì địa chỉ email.", null, null);
+        }
+
+        Optional<User> userOpt = userRepository.findById(userId);
+        if (userOpt.isEmpty()) {
+            return new LoginResponse(false, "Không tìm thấy tài khoản.", null, null);
+        }
+
+        User user = userOpt.get();
+        Optional<User> existingWithName = userRepository.findByUsername(cleanName);
+        if (existingWithName.isPresent() && !existingWithName.get().getId().equals(userId)) {
+            return new LoginResponse(false, "Tên '" + cleanName + "' đã có người sử dụng. Vui lòng chọn tên khác.", null, null);
+        }
+
+        user.setUsername(cleanName);
+        user.setUpdatedAt(LocalDateTime.now());
+        User saved = userRepository.save(user);
+
+        patientRepository.findByUserId(userId).ifPresent(patient -> {
+            if (patient.getFullName() == null || patient.getFullName().contains("@")) {
+                patient.setFullName(cleanName);
+                patientRepository.save(patient);
+            }
+        });
+
+        AuditLog log = new AuditLog(saved.getId(), "UPDATE_DISPLAY_NAME", "users", String.valueOf(saved.getId()),
+                "{\"displayName\":\"" + cleanName.replace("\"", "") + "\"}", ipAddress);
+        auditLogRepository.save(log);
+
+        // Đồng bộ First Name & Last Name sang Keycloak (best-effort)
+        syncNameToKeycloak(saved.getEmail(), cleanName);
+
+        return new LoginResponse(true, "Cập nhật tên hiển thị thành công!", null, toUserSummary(saved));
+    }
+
+    public void syncNameToKeycloak(String email, String fullName) {
+        if (email == null || email.isBlank() || fullName == null || fullName.isBlank()) {
+            return;
+        }
+        try {
+            java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+            String form = "grant_type=password&client_id=admin-cli&username=" + keycloakAdminUser + "&password=" + keycloakAdminPassword;
+            java.net.http.HttpRequest tokenReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(keycloakServerUrl + "/realms/master/protocol/openid-connect/token"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(form))
+                    .build();
+            java.net.http.HttpResponse<String> tokenRes = client.send(tokenReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            java.util.regex.Matcher tokenM = java.util.regex.Pattern.compile("\"access_token\"\\s*:\\s*\"([^\"]+)\"").matcher(tokenRes.body());
+            if (!tokenM.find()) return;
+            String token = tokenM.group(1);
+
+            String encodedEmail = java.net.URLEncoder.encode(email.trim(), java.nio.charset.StandardCharsets.UTF_8);
+            java.net.http.HttpRequest findReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users?email=" + encodedEmail + "&exact=true"))
+                    .header("Authorization", "Bearer " + token)
+                    .GET()
+                    .build();
+            java.net.http.HttpResponse<String> findRes = client.send(findReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            java.util.regex.Matcher idM = java.util.regex.Pattern.compile("\"id\"\\s*:\\s*\"([^\"]+)\"").matcher(findRes.body());
+            if (!idM.find()) return;
+            String kcUserId = idM.group(1);
+
+            // Tách tên tiếng Việt: từ đầu là Last Name (Họ), phần còn lại là First Name (Tên đệm + Tên)
+            String[] parts = fullName.trim().split("\\s+", 2);
+            String lastName = parts.length > 1 ? parts[0] : "";
+            String firstName = parts.length > 1 ? parts[1] : parts[0];
+
+            String safeFirst = firstName.replace("\\", "\\\\").replace("\"", "\\\"");
+            String safeLast = lastName.replace("\\", "\\\\").replace("\"", "\\\"");
+            String safeEmail = email.trim().replace("\\", "\\\\").replace("\"", "\\\"");
+
+            String updateJson = "{\"firstName\":\"" + safeFirst + "\",\"lastName\":\"" + safeLast + "\",\"email\":\"" + safeEmail + "\"}";
+            java.net.http.HttpRequest putReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users/" + kcUserId))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Content-Type", "application/json")
+                    .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(updateJson))
+                    .build();
+            client.send(putReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+        } catch (Exception ex) {
+            System.err.println("[Keycloak Sync Name] Không thể cập nhật tên lên Keycloak: " + ex.getMessage());
+        }
     }
 
 }

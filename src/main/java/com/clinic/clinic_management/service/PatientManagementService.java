@@ -36,8 +36,25 @@ public class PatientManagementService {
     @Autowired
     private AuditLogRepository auditLogRepository;
 
+    @Autowired
+    private AuthService authService;
+
     @PersistenceContext
     private EntityManager entityManager;
+
+    private static final java.util.regex.Pattern VN_PHONE_PATTERN =
+            java.util.regex.Pattern.compile("^(0|\\+84)[35789][0-9]{8}$");
+
+    private String normalizeAndValidatePhone(String rawPhone, String fieldLabel) {
+        if (rawPhone == null || rawPhone.trim().isEmpty()) {
+            throw new IllegalArgumentException(fieldLabel + " không được để trống.");
+        }
+        String normalized = rawPhone.replaceAll("[\\s\\-\\.()]", "");
+        if (!VN_PHONE_PATTERN.matcher(normalized).matches()) {
+            throw new IllegalArgumentException(fieldLabel + " không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10 chữ số (ví dụ: 0912345678 hoặc +84912345678).");
+        }
+        return normalized.startsWith("+84") ? "0" + normalized.substring(3) : normalized;
+    }
 
     /**
      * UC-BN01: Đăng ký hồ sơ bệnh nhân mới
@@ -63,7 +80,7 @@ public class PatientManagementService {
             throw new IllegalArgumentException("Vui lòng chọn giới tính (Nam, Nữ hoặc Khác).");
         }
 
-        String phone = request.getPhone().trim();
+        String phone = normalizeAndValidatePhone(request.getPhone(), "Số điện thoại liên hệ");
         Optional<Patient> existingByPhone = patientRepository.findByPhone(phone);
         if (existingByPhone.isPresent() && Boolean.TRUE.equals(existingByPhone.get().getIsActive())) {
             throw new IllegalArgumentException("Số điện thoại '" + phone + "' đã tồn tại trong hồ sơ bệnh nhân mang mã "
@@ -153,6 +170,136 @@ public class PatientManagementService {
     }
 
     /**
+     * Tự động tạo hoặc cập nhật hồ sơ bệnh nhân của chính người dùng đang đăng nhập
+     * (bắt buộc nhập đầy đủ thông tin, trừ số CMND/CCCD).
+     */
+    @Transactional
+    public PatientDetailDto saveMyPatientProfile(Long userId, UpdatePatientRequest request, String ipAddress) {
+        if (userId == null) {
+            throw new SecurityException("Vui lòng đăng nhập để cập nhật hồ sơ bệnh nhân.");
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản người dùng."));
+
+        if (request.getFullName() == null || request.getFullName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Họ và tên không được để trống.");
+        }
+        if (request.getFullName().trim().contains("@")) {
+            throw new IllegalArgumentException("Vui lòng nhập họ và tên thật thay vì địa chỉ email.");
+        }
+        if (request.getGender() == null || request.getGender().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng chọn giới tính.");
+        }
+        if (request.getDateOfBirth() == null) {
+            throw new IllegalArgumentException("Vui lòng nhập ngày sinh.");
+        }
+        if (request.getDateOfBirth().isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("Ngày sinh không thể lớn hơn ngày hiện tại.");
+        }
+        if (request.getPhone() == null || request.getPhone().trim().isEmpty()) {
+            throw new IllegalArgumentException("Số điện thoại liên hệ không được để trống.");
+        }
+        if (request.getAddress() == null || request.getAddress().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập địa chỉ thường trú / chỗ ở hiện nay.");
+        }
+        if (request.getBloodGroup() == null || request.getBloodGroup().trim().isEmpty()
+                || "UNKNOWN".equalsIgnoreCase(request.getBloodGroup().trim())) {
+            throw new IllegalArgumentException("Vui lòng chọn nhóm máu.");
+        }
+        if (request.getEmergencyContactName() == null || request.getEmergencyContactName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập họ tên người liên hệ khẩn cấp.");
+        }
+        if (request.getEmergencyContactPhone() == null || request.getEmergencyContactPhone().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập SĐT người liên hệ khẩn cấp.");
+        }
+        if (request.getDrugAllergies() == null || request.getDrugAllergies().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập tiền sử dị ứng (ghi 'Không có' nếu không bị dị ứng).");
+        }
+
+        String phone = normalizeAndValidatePhone(request.getPhone(), "Số điện thoại liên hệ");
+        String emergencyPhone = normalizeAndValidatePhone(request.getEmergencyContactPhone(), "SĐT người liên hệ khẩn cấp");
+        String fullName = request.getFullName().trim();
+        // Email luôn lấy theo email đăng nhập (Google/Keycloak) nếu user đã có email
+        String loginEmail = (user.getEmail() != null && !user.getEmail().trim().isEmpty())
+                ? user.getEmail().trim()
+                : (request.getEmail() != null && !request.getEmail().trim().isEmpty() ? request.getEmail().trim() : null);
+
+        Optional<Patient> existingOpt = patientRepository.findByUserId(userId);
+        Patient patient = existingOpt.orElseGet(() -> {
+            Patient p = new Patient();
+            p.setUserId(userId);
+            p.setPatientCode(generateNextPatientCode());
+            p.setIsActive(true);
+            return p;
+        });
+
+        Optional<Patient> existingPhone = patientRepository.findByPhone(phone);
+        if (existingPhone.isPresent()
+                && !existingPhone.get().getId().equals(patient.getId())
+                && Boolean.TRUE.equals(existingPhone.get().getIsActive())) {
+            throw new IllegalArgumentException("Số điện thoại '" + phone + "' đã thuộc về hồ sơ bệnh nhân khác ("
+                    + existingPhone.get().getPatientCode() + ").");
+        }
+
+        if (request.getIdentityCard() != null && !request.getIdentityCard().trim().isEmpty()) {
+            String cccd = request.getIdentityCard().trim();
+            Optional<Patient> existingCccd = patientRepository.findByIdentityCard(cccd);
+            if (existingCccd.isPresent()
+                    && !existingCccd.get().getId().equals(patient.getId())
+                    && Boolean.TRUE.equals(existingCccd.get().getIsActive())) {
+                throw new IllegalArgumentException("Số CMND/CCCD '" + cccd + "' đã được đăng ký cho bệnh nhân khác.");
+            }
+            patient.setIdentityCard(cccd);
+        } else {
+            patient.setIdentityCard(null);
+        }
+
+        patient.setFullName(fullName);
+        patient.setGender(request.getGender().trim().toUpperCase());
+        patient.setDateOfBirth(request.getDateOfBirth());
+        patient.setPhone(phone);
+        patient.setEmail(loginEmail);
+        patient.setAddress(request.getAddress().trim());
+        patient.setBloodGroup(request.getBloodGroup().trim());
+        patient.setEmergencyContactName(request.getEmergencyContactName().trim());
+        patient.setEmergencyContactPhone(emergencyPhone);
+        patient.setDrugAllergies(request.getDrugAllergies().trim());
+        patient.setIsActive(true);
+        patient.setUpdatedAt(LocalDateTime.now());
+
+        Patient saved = patientRepository.save(patient);
+
+        // Đồng bộ lại thông tin sang bảng users (giữ username không trùng)
+        Optional<User> nameOwner = userRepository.findByUsername(fullName);
+        if (nameOwner.isEmpty() || nameOwner.get().getId().equals(userId)) {
+            user.setUsername(fullName);
+        }
+        Optional<User> phoneOwner = userRepository.findByPhone(phone);
+        if (phoneOwner.isEmpty() || phoneOwner.get().getId().equals(userId)) {
+            user.setPhone(phone);
+        }
+        if (loginEmail != null) {
+            user.setEmail(loginEmail);
+        }
+        user.setUpdatedAt(LocalDateTime.now());
+        userRepository.save(user);
+
+        // Đồng bộ First name & Last name sang Keycloak (best-effort)
+        authService.syncNameToKeycloak(loginEmail, fullName);
+
+        auditLogRepository.save(new AuditLog(
+                userId,
+                existingOpt.isPresent() ? "SELF_UPDATE_PATIENT_INFO" : "SELF_CREATE_PATIENT_PROFILE",
+                "patients",
+                String.valueOf(saved.getId()),
+                "{\"patientCode\":\"" + saved.getPatientCode() + "\"}",
+                ipAddress
+        ));
+
+        return toPatientDetailDto(saved);
+    }
+
+    /**
      * UC-BN03: Cập nhật thông tin hành chính bệnh nhân
      * Tác nhân: Lễ tân, Quản lý, Admin.
      */
@@ -180,7 +327,7 @@ public class PatientManagementService {
             throw new IllegalArgumentException("Ngày sinh không thể lớn hơn ngày hiện tại.");
         }
 
-        String phone = request.getPhone().trim();
+        String phone = normalizeAndValidatePhone(request.getPhone(), "Số điện thoại liên hệ");
         Optional<Patient> existingPhone = patientRepository.findByPhone(phone);
         if (existingPhone.isPresent() && !existingPhone.get().getId().equals(id) && Boolean.TRUE.equals(existingPhone.get().getIsActive())) {
             throw new IllegalArgumentException("Số điện thoại '" + phone + "' đang thuộc về một hồ sơ bệnh nhân khác ("

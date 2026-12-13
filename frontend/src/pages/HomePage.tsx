@@ -107,14 +107,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     to="/dang-nhap"
                     style={{ display: 'inline-block', width: '100%', textAlign: 'center', boxSizing: 'border-box' }}
                   >
-                    Đăng nhập ngay
-                  </Link>
-                  <Link
-                    className="btn btn-outline"
-                    to="/dang-ky"
-                    style={{ display: 'inline-block', width: '100%', textAlign: 'center', boxSizing: 'border-box' }}
-                  >
-                    Đăng ký tài khoản mới
+                    Tiếp tục với Google
                   </Link>
                 </div>
               </div>

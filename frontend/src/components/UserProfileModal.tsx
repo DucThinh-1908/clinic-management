@@ -6,6 +6,8 @@ interface UserProfileModalProps {
   onClose: () => void
   currentUser: AuthUser | null
   onOpenChangePassword?: () => void
+  forceOnboarding?: boolean
+  onProfileSaved?: (fullName: string, phone: string, email: string) => void
 }
 
 interface StaffProfileData {
@@ -60,6 +62,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onClose,
   currentUser,
   onOpenChangePassword,
+  forceOnboarding = false,
+  onProfileSaved,
 }) => {
   const [loading, setLoading] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -110,9 +114,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   useEffect(() => {
     if (!isOpen || !currentUser?.id) return
 
-    setIsEditing(false)
+    setIsEditing(forceOnboarding)
     setAlertMsg(null)
     setLoading(true)
+
+    const loginEmail = currentUser.email || (currentUser.username?.includes('@') ? currentUser.username : '')
+    const defaultFullName = currentUser.username && !currentUser.username.includes('@') ? currentUser.username : ''
 
     const fetchProfile = async () => {
       try {
@@ -127,7 +134,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 gender: data.gender || 'MALE',
                 dateOfBirth: data.dateOfBirth || '',
                 phone: data.phone || currentUser.phone || '',
-                email: data.email || currentUser.email || '',
+                email: data.email || loginEmail || '',
                 identityCard: data.idCardNumber || '',
                 address: data.address || '',
                 emergencyContactName: '',
@@ -146,19 +153,38 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             if (data && data.id) {
               setPatientData(data)
               setFormData({
-                fullName: data.fullName || '',
+                fullName: data.fullName || defaultFullName,
                 gender: data.gender || 'MALE',
                 dateOfBirth: data.dateOfBirth || '',
                 phone: data.phone || currentUser.phone || '',
-                email: data.email || currentUser.email || '',
+                email: loginEmail || data.email || '',
                 identityCard: data.identityCard || '',
                 address: data.address || '',
                 emergencyContactName: data.emergencyContactName || '',
                 emergencyContactPhone: data.emergencyContactPhone || '',
-                bloodGroup: data.bloodGroup || '',
+                bloodGroup: data.bloodGroup && data.bloodGroup !== 'UNKNOWN' ? data.bloodGroup : '',
                 drugAllergies: data.drugAllergies || '',
                 biography: '',
               })
+              if (forceOnboarding) setIsEditing(true)
+            } else {
+              // Chưa có hồ sơ bệnh nhân -> điền sẵn email đăng nhập và mở thẳng form nhập thông tin
+              setPatientData(null)
+              setFormData({
+                fullName: defaultFullName,
+                gender: 'MALE',
+                dateOfBirth: '',
+                phone: currentUser.phone || '',
+                email: loginEmail,
+                identityCard: '',
+                address: '',
+                emergencyContactName: '',
+                emergencyContactPhone: '',
+                bloodGroup: '',
+                drugAllergies: '',
+                biography: '',
+              })
+              setIsEditing(true)
             }
           }
         }
@@ -170,15 +196,45 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
 
     fetchProfile()
-  }, [isOpen, currentUser?.id, isStaff])
+  }, [isOpen, currentUser?.id, isStaff, forceOnboarding])
 
   if (!isOpen || !currentUser) return null
+
+  const vnPhoneRegex = /^(0|\+84)[35789][0-9]{8}$/
+  const normalizePhone = (raw: string) => raw.replace(/[\s\-.()]/g, '')
 
   // Lưu chỉnh sửa thông tin cá nhân
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    setSubmitting(true)
     setAlertMsg(null)
+
+    const cleanPhone = normalizePhone(formData.phone)
+    if (formData.phone.trim() && !vnPhoneRegex.test(cleanPhone)) {
+      setAlertMsg({
+        type: 'error',
+        text: 'Số điện thoại liên hệ không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10 chữ số (ví dụ: 0912345678 hoặc +84912345678).',
+      })
+      return
+    }
+    if (!isStaff) {
+      if (!vnPhoneRegex.test(cleanPhone)) {
+        setAlertMsg({
+          type: 'error',
+          text: 'Số điện thoại liên hệ không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10 chữ số (ví dụ: 0912345678).',
+        })
+        return
+      }
+      const cleanEmergencyPhone = normalizePhone(formData.emergencyContactPhone)
+      if (!vnPhoneRegex.test(cleanEmergencyPhone)) {
+        setAlertMsg({
+          type: 'error',
+          text: 'SĐT người liên hệ khẩn cấp không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10 chữ số (ví dụ: 0912345678).',
+        })
+        return
+      }
+    }
+
+    setSubmitting(true)
 
     try {
       if (isStaff && staffData?.id) {
@@ -211,41 +267,40 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         } else {
           setAlertMsg({ type: 'error', text: result.message || 'Cập nhật thất bại. Vui lòng kiểm tra lại.' })
         }
-      } else if (patientData?.id) {
+      } else {
+        // Bệnh nhân tự tạo mới hoặc cập nhật hồ sơ (trừ CMND/CCCD bắt buộc nhập đầy đủ)
+        const loginEmail = currentUser.email || (currentUser.username?.includes('@') ? currentUser.username : formData.email)
         const updatePayload = {
-          fullName: formData.fullName,
+          fullName: formData.fullName.trim(),
           gender: formData.gender,
           dateOfBirth: formData.dateOfBirth || null,
-          phone: formData.phone,
-          email: formData.email || null,
-          identityCard: formData.identityCard || null,
-          address: formData.address || null,
-          emergencyContactName: formData.emergencyContactName || null,
-          emergencyContactPhone: formData.emergencyContactPhone || null,
-          bloodGroup: formData.bloodGroup || null,
-          drugAllergies: formData.drugAllergies || null,
+          phone: formData.phone.trim(),
+          email: loginEmail || null,
+          identityCard: formData.identityCard.trim() || null,
+          address: formData.address.trim(),
+          emergencyContactName: formData.emergencyContactName.trim(),
+          emergencyContactPhone: formData.emergencyContactPhone.trim(),
+          bloodGroup: formData.bloodGroup,
+          drugAllergies: formData.drugAllergies.trim(),
         }
 
-        const res = await fetch(`/api/patients/${patientData.id}?requesterId=${currentUser.id}`, {
-          method: 'PUT',
+        const res = await fetch(`/api/patients/profile/me?userId=${currentUser.id}`, {
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(updatePayload),
         })
 
         const result = await res.json()
-        if (res.ok) {
-          setAlertMsg({ type: 'success', text: 'Cập nhật hồ sơ bệnh nhân thành công!' })
+        if (res.ok && result.id) {
+          setPatientData(result)
+          setAlertMsg({ type: 'success', text: 'Lưu hồ sơ bệnh nhân thành công!' })
           setIsEditing(false)
-          // Tải lại thông tin patient mới
-          const refetch = await fetch(`/api/patients/profile/me?userId=${currentUser.id}`)
-          if (refetch.ok) {
-            setPatientData(await refetch.json())
+          if (onProfileSaved) {
+            onProfileSaved(result.fullName, result.phone, result.email || loginEmail || '')
           }
         } else {
-          setAlertMsg({ type: 'error', text: result.message || 'Cập nhật thất bại. Vui lòng thử lại.' })
+          setAlertMsg({ type: 'error', text: result.message || 'Cập nhật thất bại. Vui lòng kiểm tra lại thông tin.' })
         }
-      } else {
-        setAlertMsg({ type: 'error', text: 'Chưa tìm thấy liên kết hồ sơ để cập nhật.' })
       }
     } catch (err: any) {
       setAlertMsg({ type: 'error', text: 'Lỗi kết nối máy chủ: ' + (err.message || '') })
@@ -279,7 +334,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         animation: 'fadeInProfile 0.2s ease-out',
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (!forceOnboarding && e.target === e.currentTarget) onClose()
       }}
     >
       <div
@@ -354,25 +409,27 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            style={{
-              background: 'rgba(255, 255, 255, 0.18)',
-              border: 'none',
-              color: '#ffffff',
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              fontSize: '18px',
-              cursor: 'pointer',
-              display: 'grid',
-              placeItems: 'center',
-              transition: 'background 0.2s',
-            }}
-            title="Đóng"
-          >
-            ✕
-          </button>
+          {!forceOnboarding && (
+            <button
+              onClick={onClose}
+              style={{
+                background: 'rgba(255, 255, 255, 0.18)',
+                border: 'none',
+                color: '#ffffff',
+                width: '36px',
+                height: '36px',
+                borderRadius: '50%',
+                fontSize: '18px',
+                cursor: 'pointer',
+                display: 'grid',
+                placeItems: 'center',
+                transition: 'background 0.2s',
+              }}
+              title="Đóng"
+            >
+              ✕
+            </button>
+          )}
         </div>
 
         {/* Thông báo Alert */}
@@ -412,9 +469,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             /* =============================================================== */
             <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div style={{ background: '#ffffff', padding: '20px', borderRadius: '12px', border: '1px solid var(--border)' }}>
-                <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', color: 'var(--primary-dark)', fontWeight: 750 }}>
-                  Chỉnh sửa thông tin định danh & liên hệ
+                <h3 style={{ margin: '0 0 6px 0', fontSize: '15px', color: 'var(--primary-dark)', fontWeight: 750 }}>
+                  {forceOnboarding ? 'Hoàn tất thông tin định danh & liên hệ' : 'Chỉnh sửa thông tin định danh & liên hệ'}
                 </h3>
+                {forceOnboarding && (
+                  <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: 'var(--muted)' }}>
+                    Vui lòng điền đầy đủ các trường có dấu <span style={{ color: '#ef4444', fontWeight: 700 }}>*</span> (trừ Số CMND / CCCD không bắt buộc) để hoàn tất đăng ký hồ sơ bệnh nhân.
+                  </p>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
@@ -425,6 +487,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       className="form-control"
                       value={formData.fullName}
                       onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                      placeholder="Ví dụ: Nguyễn Đức Thịnh"
                       required
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     />
@@ -432,12 +495,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                      Giới tính
+                      Giới tính <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <select
                       className="form-control"
                       value={formData.gender}
                       onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                      required
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     >
                       <option value="MALE">Nam</option>
@@ -448,13 +512,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                      Ngày sinh
+                      Ngày sinh <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
                       type="date"
                       className="form-control"
                       value={formData.dateOfBirth}
                       onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
+                      required={!isStaff}
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     />
                   </div>
@@ -465,9 +530,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </label>
                     <input
                       type="tel"
+                      inputMode="tel"
                       className="form-control"
                       value={formData.phone}
                       onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      placeholder="Ví dụ: 0912345678"
+                      maxLength={15}
                       required
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     />
@@ -475,33 +543,45 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                      Địa chỉ Email
+                      Địa chỉ Email <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
                       type="email"
                       className="form-control"
                       value={formData.email}
                       onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
+                      readOnly={!isStaff && Boolean(currentUser.email)}
+                      disabled={!isStaff && Boolean(currentUser.email)}
+                      required={!isStaff}
+                      title={!isStaff ? 'Email tự động lấy theo tài khoản đăng nhập' : undefined}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border)',
+                        background: !isStaff && currentUser.email ? '#f1f5f9' : '#ffffff',
+                        color: !isStaff && currentUser.email ? '#475569' : undefined,
+                      }}
                     />
                   </div>
 
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                      Số CMND / CCCD
+                      Số CMND / CCCD <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(Không bắt buộc)</span>
                     </label>
                     <input
                       type="text"
                       className="form-control"
                       value={formData.identityCard}
                       onChange={(e) => setFormData({ ...formData, identityCard: e.target.value })}
+                      placeholder="Không bắt buộc"
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     />
                   </div>
 
                   <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                      Địa chỉ thường trú / Chỗ ở hiện nay
+                      Địa chỉ thường trú / Chỗ ở hiện nay <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
                       type="text"
@@ -509,6 +589,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       value={formData.address}
                       onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                       placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố"
+                      required={!isStaff}
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                     />
                   </div>
@@ -516,7 +597,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               {/* Phần riêng cho Bệnh nhân */}
-              {isPatient && (
+              {!isStaff && (
                 <div style={{ background: '#ffffff', padding: '20px', borderRadius: '12px', border: '1px solid var(--border)' }}>
                   <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', color: '#0369a1', fontWeight: 750 }}>
                     Thông tin y tế & Liên hệ khẩn cấp
@@ -524,15 +605,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                        Nhóm máu
+                        Nhóm máu <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <select
                         className="form-control"
                         value={formData.bloodGroup}
                         onChange={(e) => setFormData({ ...formData, bloodGroup: e.target.value })}
+                        required
                         style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                       >
-                        <option value="">-- Chưa xác định --</option>
+                        <option value="">-- Chọn nhóm máu --</option>
                         <option value="A+">A+</option>
                         <option value="A-">A-</option>
                         <option value="B+">B+</option>
@@ -546,7 +628,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                        Người liên hệ khẩn cấp
+                        Người liên hệ khẩn cấp <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <input
                         type="text"
@@ -554,34 +636,39 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         value={formData.emergencyContactName}
                         onChange={(e) => setFormData({ ...formData, emergencyContactName: e.target.value })}
                         placeholder="Họ tên người thân"
+                        required
                         style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                       />
                     </div>
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px' }}>
-                        SĐT người liên hệ khẩn cấp
+                        SĐT người liên hệ khẩn cấp <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <input
                         type="tel"
+                        inputMode="tel"
                         className="form-control"
                         value={formData.emergencyContactPhone}
                         onChange={(e) => setFormData({ ...formData, emergencyContactPhone: e.target.value })}
-                        placeholder="Số điện thoại người thân"
+                        placeholder="Ví dụ: 0912345678"
+                        maxLength={15}
+                        required
                         style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                       />
                     </div>
 
                     <div style={{ gridColumn: '1 / -1' }}>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 650, marginBottom: '6px', color: '#dc2626' }}>
-                        Tiền sử dị ứng thuốc & Thực phẩm
+                        Tiền sử dị ứng thuốc & Thực phẩm <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <input
                         type="text"
                         className="form-control"
                         value={formData.drugAllergies}
                         onChange={(e) => setFormData({ ...formData, drugAllergies: e.target.value })}
-                        placeholder="Ghi rõ các loại thuốc, kháng sinh bị dị ứng nếu có..."
+                        placeholder="Ghi rõ nếu có, hoặc nhập 'Không có'"
+                        required
                         style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border)' }}
                       />
                     </div>
@@ -608,22 +695,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '10px' }}>
-                <button
-                  type="button"
-                  className="btn btn-light"
-                  onClick={() => setIsEditing(false)}
-                  disabled={submitting}
-                  style={{ padding: '8px 18px', fontWeight: 650 }}
-                >
-                  Hủy bỏ
-                </button>
+                {!forceOnboarding && (
+                  <button
+                    type="button"
+                    className="btn btn-light"
+                    onClick={() => setIsEditing(false)}
+                    disabled={submitting}
+                    style={{ padding: '8px 18px', fontWeight: 650 }}
+                  >
+                    Hủy bỏ
+                  </button>
+                )}
                 <button
                   type="submit"
                   className="btn btn-primary"
                   disabled={submitting}
                   style={{ padding: '8px 22px', fontWeight: 700 }}
                 >
-                  {submitting ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  {submitting ? 'Đang lưu...' : forceOnboarding ? 'Hoàn tất & Lưu hồ sơ' : 'Lưu thay đổi'}
                 </button>
               </div>
             </form>
@@ -845,26 +934,28 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div
-          style={{
-            padding: '14px 28px',
-            borderTop: '1px solid var(--border)',
-            background: '#ffffff',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: '12px',
-            flexShrink: 0,
-          }}
-        >
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onClose}
-            style={{ padding: '8px 24px', fontWeight: 650 }}
+        {!forceOnboarding && (
+          <div
+            style={{
+              padding: '14px 28px',
+              borderTop: '1px solid var(--border)',
+              background: '#ffffff',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '12px',
+              flexShrink: 0,
+            }}
           >
-            Đóng
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onClose}
+              style={{ padding: '8px 24px', fontWeight: 650 }}
+            >
+              Đóng
+            </button>
+          </div>
+        )}
       </div>
 
       <style>{`

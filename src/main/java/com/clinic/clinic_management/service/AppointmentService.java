@@ -690,7 +690,15 @@ public class AppointmentService {
             String cleanPhone = req.getPhone().trim();
             Optional<Patient> existing = patientRepository.findByPhone(cleanPhone);
             if (existing.isPresent()) {
-                return existing.get();
+                Patient p = existing.get();
+                // Nếu hồ sơ chưa gắn userId và người đặt là tài khoản bệnh nhân (không phải nhân viên) -> tự động liên kết
+                if (p.getUserId() == null && actorUserId != null
+                        && staffRepository.findByUserId(actorUserId).isEmpty()
+                        && patientRepository.findByUserId(actorUserId).isEmpty()) {
+                    p.setUserId(actorUserId);
+                    p = patientRepository.save(p);
+                }
+                return p;
             }
         }
 
@@ -703,6 +711,11 @@ public class AppointmentService {
         }
 
         Patient newPatient = new Patient();
+        if (actorUserId != null
+                && staffRepository.findByUserId(actorUserId).isEmpty()
+                && patientRepository.findByUserId(actorUserId).isEmpty()) {
+            newPatient.setUserId(actorUserId);
+        }
         String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         String randomSuffix = String.format("%04d", new Random().nextInt(10000));
         newPatient.setPatientCode("BN" + datePrefix + randomSuffix);

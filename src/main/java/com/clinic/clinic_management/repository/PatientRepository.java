@@ -29,12 +29,12 @@ public interface PatientRepository extends JpaRepository<Patient, Long> {
     Optional<Patient> findTopByOrderByIdDesc();
 
     @Query("SELECT p FROM Patient p WHERE " +
-           "(:keyword IS NULL OR :keyword = '' OR " +
-           "LOWER(p.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
-           "p.phone LIKE CONCAT('%', :keyword, '%') OR " +
-           "LOWER(p.patientCode) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
-           "p.identityCard LIKE CONCAT('%', :keyword, '%') OR " +
-           "p.healthInsuranceNumber LIKE CONCAT('%', :keyword, '%')) AND " +
+           "(COALESCE(CAST(:keyword AS string), '') = '' OR " +
+           "LOWER(p.fullName) LIKE LOWER(CONCAT('%', CAST(:keyword AS string), '%')) OR " +
+           "p.phone LIKE CONCAT('%', CAST(:keyword AS string), '%') OR " +
+           "LOWER(p.patientCode) LIKE LOWER(CONCAT('%', CAST(:keyword AS string), '%')) OR " +
+           "p.identityCard LIKE CONCAT('%', CAST(:keyword AS string), '%') OR " +
+           "p.healthInsuranceNumber LIKE CONCAT('%', CAST(:keyword AS string), '%')) AND " +
            "(:activeOnly = false OR p.isActive = true) " +
            "ORDER BY p.id DESC")
     List<Patient> searchPatients(@Param("keyword") String keyword, @Param("activeOnly") boolean activeOnly);

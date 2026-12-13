@@ -290,6 +290,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     borderBottom: isActive ? '2px solid var(--primary)' : '2px solid transparent',
     padding: '8px 0',
     transition: 'color 0.2s, border-color 0.2s',
+    whiteSpace: 'nowrap' as const,
   })
 
   return (
@@ -329,6 +330,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       border: '1px solid var(--primary-light)',
                       transition: 'all 0.2s',
                       textDecoration: 'none',
+                      whiteSpace: 'nowrap',
                     })}
                   >
                     Hồ sơ bệnh nhân
@@ -344,6 +346,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       border: '1px solid #bae6fd',
                       transition: 'all 0.2s',
                       textDecoration: 'none',
+                      whiteSpace: 'nowrap',
                     })}
                   >
                     Lịch hẹn của tôi
@@ -535,9 +538,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
 
         {/* Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
           {!isStaff && (
-            <button className="btn btn-primary btn-sm" onClick={onOpenAppointment}>
+            <button className="btn btn-primary btn-sm" onClick={onOpenAppointment} style={{ whiteSpace: 'nowrap' }}>
               Đặt lịch khám
             </button>
           )}
@@ -547,7 +550,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 className="btn btn-light btn-sm"
                 onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                style={{ border: '1px solid var(--border)', fontWeight: 650 }}
+                title={`${currentUser.username} (${currentUser.roles[0] || 'Người dùng'})`}
+                style={{
+                  border: '1px solid var(--border)',
+                  fontWeight: 650,
+                  maxWidth: '190px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  display: 'inline-block',
+                }}
               >
                 {currentUser.username} ({currentUser.roles[0] || 'Người dùng'})
               </button>

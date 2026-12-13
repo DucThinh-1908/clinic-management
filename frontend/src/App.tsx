@@ -11,8 +11,6 @@ import { AboutPage } from './pages/AboutPage'
 import { ContactPage } from './pages/ContactPage'
 import { ServicesPage } from './pages/ServicesPage'
 import { LoginPage } from './pages/LoginPage'
-import { RegisterPage } from './pages/RegisterPage'
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage'
 import { AdminAccountPortal } from './pages/AdminAccountPortal'
 import { PatientManagementPage } from './pages/PatientManagementPage'
 import { StaffSchedulingPage } from './pages/StaffSchedulingPage'
@@ -37,10 +35,13 @@ function ScrollToTop() {
   return null
 }
 
-function App() {
+function AppContent() {
+  const { pathname } = useLocation()
+  const isLoginRoute = pathname === '/dang-nhap' || pathname === '/login'
   const [modalOpen, setModalOpen] = useState(false)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false)
   const [selectedSpecialty, setSelectedSpecialty] = useState('')
 
   // Current logged in user
@@ -124,6 +125,37 @@ function App() {
     localStorage.setItem('clinic_auth_token', token)
   }
 
+  // Tự động kiểm tra hồ sơ bệnh nhân; nếu chưa có hồ sơ thì mở thẳng form chỉnh sửa thông tin bắt buộc
+  useEffect(() => {
+    if (!currentUser || !currentUser.id || isLoginRoute) return
+    const roles = (currentUser.roles || []).map((r) => r.toLowerCase())
+    const staffUser = roles.some((r) =>
+      ['admin', 'manager', 'receptionist', 'doctor', 'nurse', 'technician', 'pharmacist', 'cashier'].includes(r)
+    )
+    if (staffUser) {
+      setForceProfileOnboarding(false)
+      return
+    }
+
+    let cancelled = false
+    fetch(`/api/patients/profile/me?userId=${currentUser.id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return
+        if (data && data.exists === false) {
+          setForceProfileOnboarding(true)
+          setProfileOpen(true)
+        } else if (data && data.id) {
+          setForceProfileOnboarding(false)
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser?.id, isLoginRoute])
+
   // Đăng xuất
   const handleLogout = async () => {
     if (currentUser) {
@@ -177,17 +209,19 @@ function App() {
   }
 
   return (
-    <BrowserRouter>
+    <>
       <ScrollToTop />
       <div className="app-root">
-        {!isStaff && <Topbar />}
-        <Navbar
-          currentUser={currentUser}
-          onOpenAppointment={() => handleOpenAppointment()}
-          onLogout={handleLogout}
-          onOpenChangePassword={() => setChangePasswordOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
-        />
+        {!isLoginRoute && !isStaff && <Topbar />}
+        {!isLoginRoute && (
+          <Navbar
+            currentUser={currentUser}
+            onOpenAppointment={() => handleOpenAppointment()}
+            onLogout={handleLogout}
+            onOpenChangePassword={() => setChangePasswordOpen(true)}
+            onOpenProfile={() => setProfileOpen(true)}
+          />
+        )}
 
         <main className="main-content">
           <Routes>
@@ -287,14 +321,10 @@ function App() {
             {/* Đăng nhập */}
             <Route path="/dang-nhap" element={<LoginPage onLoginSuccess={handleLoginSuccess} />} />
             <Route path="/login" element={<LoginPage onLoginSuccess={handleLoginSuccess} />} />
-
-            {/* Đăng ký */}
-            <Route path="/dang-ky" element={<RegisterPage onRegisterSuccess={handleLoginSuccess} />} />
-            <Route path="/register" element={<RegisterPage onRegisterSuccess={handleLoginSuccess} />} />
-
-            {/* Quên & Đặt lại mật khẩu */}
-            <Route path="/quen-mat-khau" element={<ForgotPasswordPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/dang-ky" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/register" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/quen-mat-khau" element={<Navigate to="/dang-nhap" replace />} />
+            <Route path="/forgot-password" element={<Navigate to="/dang-nhap" replace />} />
 
             {/* Quản lý hồ sơ bệnh nhân */}
             <Route
@@ -614,7 +644,7 @@ function App() {
           </Routes>
         </main>
 
-        {!isStaff ? (
+        {!isLoginRoute && (!isStaff ? (
           <Footer />
         ) : (
           <footer
@@ -629,7 +659,7 @@ function App() {
           >
             Phần mềm Quản lý Phòng khám Đa khoa CarePlus Clinic &bull; Hệ thống vận hành nội bộ
           </footer>
-        )}
+        ))}
 
         <AppointmentModal
           isOpen={modalOpen}
@@ -648,11 +678,36 @@ function App() {
         {/* Modal Thông tin cá nhân */}
         <UserProfileModal
           isOpen={profileOpen}
-          onClose={() => setProfileOpen(false)}
+          onClose={() => {
+            if (!forceProfileOnboarding) setProfileOpen(false)
+          }}
           currentUser={currentUser}
           onOpenChangePassword={() => setChangePasswordOpen(true)}
+          forceOnboarding={forceProfileOnboarding}
+          onProfileSaved={(updatedFullName, updatedPhone, updatedEmail) => {
+            setForceProfileOnboarding(false)
+            setProfileOpen(false)
+            if (currentUser) {
+              const updatedUser: AuthUser = {
+                ...currentUser,
+                username: updatedFullName || currentUser.username,
+                phone: updatedPhone || currentUser.phone,
+                email: updatedEmail || currentUser.email,
+              }
+              setCurrentUser(updatedUser)
+              localStorage.setItem('clinic_auth_user', JSON.stringify(updatedUser))
+            }
+          }}
         />
       </div>
+    </>
+  )
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AppContent />
     </BrowserRouter>
   )
 }

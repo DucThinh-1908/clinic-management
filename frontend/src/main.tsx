@@ -8,9 +8,10 @@ const originalFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
   if (url.startsWith('/api/') || url.includes('/api/')) {
+    const isPublicAuthEndpoint = url.includes('/api/auth/')
     const token = localStorage.getItem('clinic_auth_token')
     const headers = new Headers(init?.headers || {})
-    if (token && !token.startsWith('CLINIC-AUTH-TOKEN-') && !headers.has('Authorization')) {
+    if (!isPublicAuthEndpoint && token && !token.startsWith('CLINIC-AUTH-TOKEN-') && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`)
     }
     const savedUser = localStorage.getItem('clinic_auth_user')

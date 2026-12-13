@@ -56,6 +56,19 @@ public class PharmacyDtos {
         public void setNightDose(String nightDose) { this.nightDose = nightDose; }
         public String getInstructions() { return instructions; }
         public void setInstructions(String instructions) { this.instructions = instructions; }
+                // Tự động nhận diện nếu Frontend gửi lên quantityPrescribed
+        public void setQuantityPrescribed(Integer quantityPrescribed) {
+            if (this.quantity == null) {
+                this.quantity = quantityPrescribed;
+            }
+        }
+
+        // Tự động nhận diện nếu Frontend gửi lên usageInstructions
+        public void setUsageInstructions(String usageInstructions) {
+            if (this.instructions == null) {
+                this.instructions = usageInstructions;
+            }
+        }
     }
 
     public static class PrescriptionResponse {

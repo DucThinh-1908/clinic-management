@@ -25,7 +25,7 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
     List<QueueTicket> findByQueueDateOrderByRoomIdAscTicketNumberAsc(LocalDate queueDate);
 
     @Query("SELECT q FROM QueueTicket q WHERE q.roomId = :roomId AND q.queueDate = :date " +
-           "AND (:status IS NULL OR q.status = :status) " +
+           "AND (COALESCE(CAST(:status AS string), '') = '' OR q.status = CAST(:status AS string)) " +
            "ORDER BY CASE " +
            "  WHEN q.status = 'SERVING' THEN 1 " +
            "  WHEN q.status = 'CALLED' THEN 2 " +

@@ -1,7 +1,10 @@
 package com.clinic.clinic_management.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.clinic.clinic_management.dto.MedicalExaminationDtos.*;
 import com.clinic.clinic_management.entity.*;
+import com.clinic.clinic_management.kafka.ClinicEventProducer;
+import com.clinic.clinic_management.kafka.ExaminationCompletedEvent;
 import com.clinic.clinic_management.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +34,9 @@ public class MedicalExaminationService {
     private final QueueTicketRepository queueTicketRepository;
     private final AppointmentRepository appointmentRepository;
     private final DoctorProfileRepository doctorProfileRepository;
+
+    @Autowired
+    private ClinicEventProducer clinicEventProducer;
 
     public MedicalExaminationService(
             VitalSignRepository vitalSignRepository,
@@ -229,6 +235,23 @@ public class MedicalExaminationService {
         }
 
         MedicalRecord saved = medicalRecordRepository.save(record);
+                // Bắn sự kiện lên Kafka báo cho Nhà thuốc và Thu ngân
+                // Bắn sự kiện lên Kafka để Thu ngân tự lập hóa đơn và Nhà thuốc nhận đơn
+        try {
+            if (clinicEventProducer != null) {
+                ExaminationCompletedEvent event = new ExaminationCompletedEvent(
+                    saved.getId(),
+                    saved.getRecordCode(),
+                    saved.getPatientId(),
+                    saved.getDoctorId(),
+                    saved.getFinalDiagnosis(),
+                    saved.getIcd10Code()
+                );
+                clinicEventProducer.publishExaminationCompleted(event);
+            }
+        } catch (Exception ex) {
+            System.err.println("Lỗi phát sự kiện Kafka: " + ex.getMessage());
+        }
 
         // Nếu có ticketId, cập nhật ticket sang SERVING nếu đang CALLED hoặc WAITING
         if (req.getTicketId() != null) {
@@ -500,6 +523,23 @@ public class MedicalExaminationService {
 
         record.setStatus("COMPLETED");
         MedicalRecord saved = medicalRecordRepository.save(record);
+
+        // Bắn sự kiện lên Kafka báo cho Nhà thuốc và Thu ngân khi hoàn tất phiên khám
+        try {
+            if (clinicEventProducer != null) {
+                ExaminationCompletedEvent event = new ExaminationCompletedEvent(
+                    saved.getId(),
+                    saved.getRecordCode(),
+                    saved.getPatientId(),
+                    saved.getDoctorId(),
+                    saved.getFinalDiagnosis(),
+                    saved.getIcd10Code()
+                );
+                clinicEventProducer.publishExaminationCompleted(event);
+            }
+        } catch (Exception ex) {
+            System.err.println("Lỗi phát sự kiện Kafka khi kết thúc khám: " + ex.getMessage());
+        }
 
         // Tự động hoàn thành phiếu hàng đợi tương ứng (nếu có)
         Long ticketId = req.getTicketId();

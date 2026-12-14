@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -331,6 +332,35 @@ public class AuthService {
         }
     }
 
+    /**
+     * Tìm tài khoản nội bộ ứng với tài khoản Keycloak. Ưu tiên email vì username nội bộ là tên hiển thị, người dùng đổi được;
+     * so khớp không phân biệt hoa thường để không tạo trùng tài khoản.
+     */
+    private Optional<User> findUserForKeycloak(String cleanUsername, String cleanEmail) {
+        if (cleanEmail != null) {
+            Optional<User> byEmail = userRepository.findFirstByEmailIgnoreCase(cleanEmail);
+            if (byEmail.isPresent()) return byEmail;
+        }
+        // Keycloak luôn lưu username bằng chữ thường
+        return userRepository.findFirstByUsernameIgnoreCase(cleanUsername);
+    }
+
+    /**
+     * Đăng nhập qua Keycloak / Google: từ chối tài khoản đã bị khóa rồi mới đồng bộ thông tin
+     */
+    @Transactional
+    public LoginResponse loginKeycloakUser(String username, String email, String fullName, Set<String> keycloakRoles, Set<String> keycloakPermissions, String ipAddress) {
+        if (username != null && !username.isBlank()) {
+            String cleanEmail = (email != null && !email.isBlank()) ? email.trim() : null;
+            findUserForKeycloak(username.trim(), cleanEmail)
+                    .filter(u -> Boolean.FALSE.equals(u.getIsActive()))
+                    .ifPresent(u -> {
+                        throw new LockedException("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên để được hỗ trợ.");
+                    });
+        }
+        return syncKeycloakUser(username, email, fullName, keycloakRoles, keycloakPermissions, ipAddress);
+    }
+
     @Transactional
     public LoginResponse syncKeycloakUser(String username, String email, String fullName, Set<String> keycloakRoles, Set<String> keycloakPermissions, String ipAddress) {
         if (username == null || username.trim().isEmpty()) {
@@ -340,17 +370,14 @@ public class AuthService {
         String cleanUsername = username.trim();
         String cleanEmail = (email != null && !email.trim().isEmpty()) ? email.trim() : null;
 
-        // 1. Tìm user theo username trước; nếu đã đổi tên hiển thị thì tìm theo email để không tạo trùng tài khoản
-        Optional<User> userOpt = userRepository.findByUsername(cleanUsername);
-        if (userOpt.isEmpty() && cleanEmail != null) {
-            userOpt = userRepository.findByEmail(cleanEmail);
-        }
+        // 1. Tìm tài khoản nội bộ tương ứng
+        Optional<User> userOpt = findUserForKeycloak(cleanUsername, cleanEmail);
 
         User user;
         if (userOpt.isPresent()) {
             user = userOpt.get();
-            if (user.getEmail() == null && cleanEmail != null) {
-                user.setEmail(cleanEmail);
+            if (cleanEmail != null) {
+                user.setEmail(cleanEmail); // Email theo Keycloak
             }
         } else {
             // 2. Nếu chưa có, tự động tạo mới người dùng nội bộ (Just-In-Time Provisioning)

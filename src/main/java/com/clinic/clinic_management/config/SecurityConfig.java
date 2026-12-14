@@ -29,6 +29,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/**", "/dang-nhap", "/dang-ky", "/quen-mat-khau", "/dich-vu", "/gioi-thieu", "/lien-he").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/departments", "/api/services/**").permitAll()
                 
+                // Xóa tài khoản là thao tác không hoàn tác được: bắt buộc JWT của quản trị hệ thống
+                .requestMatchers(HttpMethod.POST, "/api/admin/accounts/purge-surplus").hasRole("ADMIN")
+
                 // Các API quản trị để Controller & Service tự kiểm tra thẩm quyền theo requesterId và JWT permissions
                 .requestMatchers("/api/admin/**").permitAll()
                 

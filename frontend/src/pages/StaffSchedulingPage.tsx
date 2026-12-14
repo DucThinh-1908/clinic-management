@@ -156,6 +156,10 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
           departmentId: formStaff.departmentId ? Number(formStaff.departmentId) : null,
         }),
       })
+      if (res.status === 401) {
+        showNotification('Phiên đăng nhập đã hết hạn. Vui lòng tải lại trang rồi thử lại.', true)
+        return
+      }
       const data = await res.json()
       if (res.ok && data.success) {
         showNotification(data.message)

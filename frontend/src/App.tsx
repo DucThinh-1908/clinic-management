@@ -92,6 +92,14 @@ function AppContent() {
                 permissions: keycloakPermissions,
               }),
             })
+            if (res.status === 403) {
+              // Tài khoản đã bị khóa trong lúc đang đăng nhập
+              setCurrentUser(null)
+              localStorage.removeItem('clinic_auth_user')
+              localStorage.removeItem('clinic_auth_token')
+              keycloak.logout({ redirectUri: window.location.origin + '/dang-nhap?locked=1' })
+              return
+            }
             if (res.ok) {
               const data = await res.json()
               if (data.success && data.user) {

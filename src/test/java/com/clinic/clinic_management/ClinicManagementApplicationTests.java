@@ -31,6 +31,10 @@ class ClinicManagementApplicationTests {
 	@Autowired
 	private AuthService authService;
 
+	// Khong tao tai khoan that tren Keycloak khi chay test
+	@org.springframework.test.context.bean.override.mockito.MockitoBean
+	private KeycloakAdminClient keycloakAdminClient;
+
 	@Autowired
 	private AccountManagementService accountManagementService;
 
@@ -1917,7 +1921,7 @@ class ClinicManagementApplicationTests {
 		assertTrue(diseaseCsv.length > 0);
 	}
 
-	// Tai khoan bi xoa tren Keycloak thi bi khoa, co lai thi duoc mo khoa (rollback, khong ghi vao DB)
+	// Tai khoan bi xoa tren Keycloak thi bi khoa va khong dang nhap Google duoc (rollback, khong ghi vao DB)
 	@Test
 	@org.springframework.transaction.annotation.Transactional
 	void testLockAccountsDeletedFromKeycloak() {
@@ -1935,12 +1939,96 @@ class ClinicManagementApplicationTests {
 		assertFalse(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
 		assertTrue(userRepository.findById(localOnlyId).orElseThrow().getIsActive(), "Tai khoan noi bo khong bi khoa");
 
-		authService.syncKeycloakUser("kc_deleted_test", "kc_deleted_test@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
-		assertTrue(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
-
-		// Quan tri vien khoa thi dong bo Keycloak khong duoc tu mo khoa
-		accountManagementService.toggleAccountStatus(keycloakUserId, false, "test", 1L, "127.0.0.1");
+		// Dang nhap bi tu choi, ke ca khi email khac hoa thuong; dong bo hang loat khong tu mo khoa
+		assertThrows(org.springframework.security.authentication.LockedException.class, () ->
+				authService.loginKeycloakUser("kc_deleted_test", "KC_Deleted_Test@example.com", "Test", Set.of("patient"), null, "127.0.0.1"));
 		authService.syncKeycloakUser("kc_deleted_test", "kc_deleted_test@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
 		assertFalse(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
+	}
+
+	// Doi ten hien thi hoac khac hoa thuong email khong duoc tao trung tai khoan (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testKeycloakSyncDoesNotDuplicateAccount() {
+		Long id = authService.syncKeycloakUser("kc_dup@example.com", "kc_dup@example.com", "Test", Set.of("patient"), null, "127.0.0.1").getUser().getId();
+		userRepository.findById(id).orElseThrow().setUsername("Ten Hien Thi Test");
+		userRepository.flush();
+		var again = authService.loginKeycloakUser("kc_dup@example.com", "KC_Dup@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
+		assertEquals(id, again.getUser().getId());
+	}
+
+	// Chi xoa tai khoan thua da xac nhan; giu ho so benh nhan va tai khoan nhan vien (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testDeleteSurplusAccounts() {
+		Long confirmedId = userRepository.save(new com.clinic.clinic_management.entity.User("surplus_a", "x", null, null)).getId();
+		Long notConfirmedId = userRepository.save(new com.clinic.clinic_management.entity.User("surplus_b", "x", null, null)).getId();
+		Long staffUserId = staffRepository.findById(2L).orElseThrow().getUserId();
+		var patient = patientRepository.findById(1L).orElseThrow();
+		patient.setUserId(confirmedId);
+		patientRepository.saveAndFlush(patient);
+
+		var surplus = List.of(
+				new SurplusAccountDto(confirmedId, "surplus_a", null, false),
+				new SurplusAccountDto(notConfirmedId, "surplus_b", null, false),
+				new SurplusAccountDto(staffUserId, "staff", null, true));
+		assertEquals(1, accountManagementService.deleteSurplusAccounts(surplus, List.of(confirmedId, staffUserId), 1L, "127.0.0.1"));
+		userRepository.flush();
+
+		assertFalse(userRepository.existsById(confirmedId));
+		assertTrue(userRepository.existsById(notConfirmedId));
+		assertTrue(userRepository.existsById(staffUserId));
+		assertNull(patientRepository.findById(1L).orElseThrow().getUserId());
+	}
+
+	// Tao tai khoan bac si o trang quan tri thi co ho so va dat lich duoc ngay (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testCreateDoctorAccountCreatesProfile() {
+		CreateAccountRequest req = new CreateAccountRequest();
+		req.setUsername("bs_tmh_test");
+		req.setPassword("password123");
+		req.setRoleCodes(Set.of("doctor"));
+		req.setGender("FEMALE");
+		req.setSpecialty("Tai Mui Hong");
+		req.setLicenseNumber("CCHN_TEST_TMH");
+		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"), "Thieu khoa");
+
+		req.setUsername("bs_tmh_test2");
+		req.setDepartmentId(3L);
+		req.setFullName("BS. Test Tai Mui Hong");
+		Long userId = accountManagementService.createAccount(req, 1L, "127.0.0.1").getId();
+
+		var staff = staffRepository.findByUserId(userId).orElseThrow();
+		assertEquals(3L, staff.getDepartmentId());
+		var option = appointmentService.getAvailableDoctors(null, null).stream()
+				.filter(d -> d.getDoctorId().equals(staff.getId())).findFirst().orElseThrow();
+		assertEquals("Tai Mui Hong", option.getSpecialty());
+		assertTrue(appointmentService.getBookingDepartments().stream().anyMatch(d -> d.departmentId().equals(3L) && d.hasDoctor()));
+
+		req.setUsername("bs_tmh_test3");
+		var ex = assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"));
+		assertTrue(ex.getMessage().contains("CCHN"));
+	}
+
+	// Keycloak loi thi khong luu tai khoan noi bo
+	@Test
+	void testCreateAccountAbortsWhenKeycloakFails() {
+		org.mockito.Mockito.doThrow(new IllegalArgumentException("Keycloak loi")).when(keycloakAdminClient)
+				.createUser(org.mockito.ArgumentMatchers.eq("kc_fail_test"), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+						org.mockito.ArgumentMatchers.eq("password123"), org.mockito.ArgumentMatchers.eq(List.of("patient")));
+		CreateAccountRequest req = new CreateAccountRequest();
+		req.setUsername("kc_fail_test");
+		req.setPassword("password123");
+		req.setRoleCodes(Set.of("patient"));
+		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"));
+		assertFalse(userRepository.existsByUsername("kc_fail_test"));
+	}
+
+	// Khong phai admin thi khong duoc xoa tai khoan thua
+	@Test
+	void testPurgeSurplusRequiresAdmin() {
+		assertThrows(SecurityException.class, () -> accountManagementService.purgeSurplusAccounts(List.of(), null, "127.0.0.1"));
+		assertThrows(SecurityException.class, () -> accountManagementService.purgeSurplusAccounts(List.of(), 9L, "127.0.0.1"));
 	}
 }

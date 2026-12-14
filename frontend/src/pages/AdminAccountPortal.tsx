@@ -70,6 +70,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
   const [newPhone, setNewPhone] = useState('')
   const [newRole, setNewRole] = useState('patient')
   const [newFullName, setNewFullName] = useState('')
+  const [newDoctorGender, setNewDoctorGender] = useState('')
   const [newDoctorDeptId, setNewDoctorDeptId] = useState<number | ''>('')
   const [newDoctorSpecialty, setNewDoctorSpecialty] = useState('')
   const [newDoctorQualification, setNewDoctorQualification] = useState('')
@@ -196,7 +197,31 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
       })
       if (res.ok) {
         const data = await res.json()
-        setAccountActionMessage(data.message || 'Đồng bộ tài khoản thành công')
+        let message: string = data.message || 'Đồng bộ tài khoản thành công'
+        const surplus: { id: number; username: string; email?: string; hasStaffProfile: boolean }[] = data.surplusAccounts || []
+        const staffSurplus = surplus.filter((a) => a.hasStaffProfile)
+        const deletable = surplus.filter((a) => !a.hasStaffProfile && a.id !== currentUser?.id)
+
+        if (
+          deletable.length > 0 &&
+          window.confirm(
+            `${deletable.length} tài khoản có trong database nhưng không có trên Keycloak:\n\n` +
+              deletable.map((a) => `- ${a.username}${a.email ? ` (${a.email})` : ''}`).join('\n') +
+              '\n\nXóa vĩnh viễn các tài khoản này? Không thể hoàn tác. Hồ sơ bệnh nhân liên quan vẫn được giữ lại.'
+          )
+        ) {
+          const purgeRes = await fetch('/api/admin/accounts/purge-surplus', {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ userIds: deletable.map((a) => a.id) }),
+          })
+          const purgeData = await purgeRes.json().catch(() => ({}))
+          message += ` ${purgeData.message || 'Không thể xóa tài khoản thừa: cần quyền quản trị hệ thống, hoặc tải lại trang nếu phiên đã hết hạn.'}`
+        }
+        if (staffSurplus.length > 0) {
+          message += ` Chưa có trên Keycloak nhưng đang gắn hồ sơ nhân viên, cần tạo trên Keycloak: ${staffSurplus.map((a) => a.username).join(', ')}.`
+        }
+        setAccountActionMessage(message)
         await loadAccounts()
       }
     } catch {
@@ -232,8 +257,13 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
           licenseNumber: newRole === 'doctor' ? newDoctorLicenseNumber.trim() || undefined : undefined,
           consultationFee: newRole === 'doctor' && newDoctorConsultationFee ? Number(newDoctorConsultationFee) : undefined,
           fullName: newFullName.trim() || undefined,
+          gender: newRole === 'doctor' ? newDoctorGender || undefined : undefined,
         }),
       })
+      if (res.status === 401) {
+        setAccountActionMessage('Lỗi: Phiên đăng nhập đã hết hạn. Vui lòng tải lại trang rồi thử lại.')
+        return
+      }
       const data = await res.json()
       if (res.ok) {
         setAccountActionMessage('Tạo tài khoản thành công cho: ' + newUsername)
@@ -243,6 +273,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
         setNewEmail('')
         setNewPhone('')
         setNewFullName('')
+        setNewDoctorGender('')
         setNewDoctorDeptId('')
         setNewDoctorSpecialty('')
         setNewDoctorQualification('')
@@ -1341,7 +1372,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                     required
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Nhập mật khẩu (mặc định 123456 nếu để trống)"
+                    placeholder="Nhập mật khẩu ban đầu"
                   />
                 </div>
 
@@ -1418,13 +1449,28 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                     </div>
 
                     <div className="field" style={{ marginBottom: '10px' }}>
-                      <label style={{ fontSize: '12px', fontWeight: 600 }}>Họ và tên bác sĩ</label>
+                      <label style={{ fontSize: '12px', fontWeight: 600 }}>
+                        Họ và tên bác sĩ <span style={{ color: '#e53e3e' }}>*</span>
+                      </label>
                       <input
                         type="text"
+                        required
                         value={newFullName}
                         onChange={(e) => setNewFullName(e.target.value)}
                         placeholder="Ví dụ: BS.CKI Nguyễn Văn A"
                       />
+                    </div>
+
+                    <div className="field" style={{ marginBottom: '10px' }}>
+                      <label style={{ fontSize: '12px', fontWeight: 600 }}>
+                        Giới tính <span style={{ color: '#e53e3e' }}>*</span>
+                      </label>
+                      <select required value={newDoctorGender} onChange={(e) => setNewDoctorGender(e.target.value)}>
+                        <option value="">-- Chọn giới tính --</option>
+                        <option value="MALE">Nam</option>
+                        <option value="FEMALE">Nữ</option>
+                        <option value="OTHER">Khác</option>
+                      </select>
                     </div>
 
                     <div className="field" style={{ marginBottom: '10px' }}>

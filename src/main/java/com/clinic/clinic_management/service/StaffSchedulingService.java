@@ -53,6 +53,9 @@ public class StaffSchedulingService {
     @Autowired
     private AuthService authService;
 
+    @Autowired
+    private KeycloakAdminClient keycloakAdminClient;
+
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     // =========================================================================
@@ -84,8 +87,8 @@ public class StaffSchedulingService {
             newUser.setUsername(req.username.trim());
             String rawPassword = (req.password != null && !req.password.trim().isEmpty()) ? req.password.trim() : "123456";
             newUser.setPasswordHash(passwordEncoder.encode(rawPassword));
-            newUser.setEmail(req.email != null ? req.email.trim() : null);
-            newUser.setPhone(req.phone != null ? req.phone.trim() : null);
+            newUser.setEmail(req.email != null && !req.email.isBlank() ? req.email.trim() : null);
+            newUser.setPhone(req.phone != null && !req.phone.isBlank() ? req.phone.trim() : null);
             newUser.setIsActive(true);
             newUser.setIsVerified(true);
             newUser.setCreatedAt(LocalDateTime.now());
@@ -96,6 +99,10 @@ public class StaffSchedulingService {
 
             User savedUser = userRepository.save(newUser);
             targetUserId = savedUser.getId();
+
+            // Tạo luôn trên Keycloak; bước nào phía sau lỗi thì cả hai bên đều được hoàn tác
+            keycloakAdminClient.createUser(savedUser.getUsername(), savedUser.getEmail(), req.fullName, rawPassword,
+                    savedUser.getRoles().stream().map(Role::getCode).collect(Collectors.toList()));
         } else {
             // Kiểm tra user có tồn tại và đã liên kết với staff khác chưa
             if (!userRepository.existsById(targetUserId)) {
@@ -148,8 +155,13 @@ public class StaffSchedulingService {
         if (req.specialty != null || req.licenseNumber != null || "doctor".equalsIgnoreCase(req.roleCode)) {
             DoctorProfile doc = new DoctorProfile();
             doc.setStaffId(savedStaff.getId());
-            doc.setLicenseNumber(req.licenseNumber != null ? req.licenseNumber.trim() : null);
-            doc.setSpecialty(req.specialty != null ? req.specialty.trim() : "Đa khoa tổng quát");
+            // Số CCHN là duy nhất nên để trống phải lưu null, không lưu chuỗi rỗng
+            String licenseNumber = req.licenseNumber != null && !req.licenseNumber.isBlank() ? req.licenseNumber.trim() : null;
+            if (licenseNumber != null && doctorProfileRepository.existsByLicenseNumber(licenseNumber)) {
+                throw new IllegalArgumentException("Số CCHN '" + licenseNumber + "' đã thuộc về bác sĩ khác.");
+            }
+            doc.setLicenseNumber(licenseNumber);
+            doc.setSpecialty(req.specialty != null && !req.specialty.isBlank() ? req.specialty.trim() : "Đa khoa tổng quát");
             if (req.consultationFee != null) doc.setConsultationFee(req.consultationFee);
             doc.setBiography(req.biography);
             doc.setYearsOfExperience(req.yearsOfExperience != null ? req.yearsOfExperience : 0);

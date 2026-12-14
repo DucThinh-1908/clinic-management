@@ -6,6 +6,11 @@ import java.util.Set;
 
 public class AccountDtos {
 
+    /** Tài khoản có trong database nhưng không có trên Keycloak. Tài khoản gắn hồ sơ nhân viên thì không xóa được. */
+    public record SurplusAccountDto(Long id, String username, String email, boolean hasStaffProfile) {}
+
+    public record PurgeSurplusRequest(List<Long> userIds) {}
+
     public static class CreateAccountRequest {
         private String username;
         private String password;
@@ -18,8 +23,17 @@ public class AccountDtos {
         private String licenseNumber;
         private java.math.BigDecimal consultationFee;
         private String fullName;
+        private String gender;
 
         public CreateAccountRequest() {}
+
+        public String getGender() {
+            return gender;
+        }
+
+        public void setGender(String gender) {
+            this.gender = gender;
+        }
 
         public String getUsername() {
             return username;

@@ -11,7 +11,11 @@ interface LoginPageProps {
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() =>
+    new URLSearchParams(window.location.search).has('locked')
+      ? 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên để được hỗ trợ.'
+      : ''
+  )
   const initRef = useRef(false)
 
   const processAuthenticated = async () => {
@@ -49,21 +53,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         navigate('/')
         return
       }
+      if (res.status === 403) {
+        // Kết thúc phiên Keycloak để có thể đăng nhập bằng tài khoản khác
+        authClient.logout({ redirectUri: window.location.origin + '/dang-nhap?locked=1' })
+        return
+      }
+      setError(data.message || 'Không thể đăng nhập. Vui lòng thử lại.')
     } catch (err) {
       console.error('Lỗi đồng bộ tài khoản:', err)
+      setError('Không thể kết nối đến máy chủ để đăng nhập. Vui lòng thử lại.')
     }
-
-    const fallbackUser: AuthUser = {
-      id: 999,
-      username: parsed.name || parsed.preferred_username || 'Người dùng',
-      email: parsed.email || '',
-      phone: '',
-      roles: effectiveRoles,
-      permissions: tokenPermissions,
-      isActive: true,
-    }
-    onLoginSuccess(fallbackUser, authClient.token || '')
-    navigate('/')
+    setLoading(false)
   }
 
   useEffect(() => {

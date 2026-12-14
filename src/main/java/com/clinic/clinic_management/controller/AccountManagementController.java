@@ -1,6 +1,7 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.AccountDtos.CreateAccountRequest;
+import com.clinic.clinic_management.dto.AccountDtos.PurgeSurplusRequest;
 import com.clinic.clinic_management.dto.AccountDtos.StatusToggleRequest;
 import com.clinic.clinic_management.dto.AuthDtos.UserSummary;
 import com.clinic.clinic_management.service.AccountManagementService;
@@ -99,5 +100,22 @@ public class AccountManagementController {
     @PostMapping("/sync-keycloak")
     public ResponseEntity<?> syncAllFromKeycloak() {
         return ResponseEntity.ok(accountManagementService.syncUsersFromKeycloak());
+    }
+
+    @PostMapping("/purge-surplus")
+    public ResponseEntity<?> purgeSurplusAccounts(
+            @RequestBody PurgeSurplusRequest request,
+            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
+            HttpServletRequest servletRequest) {
+        try {
+            List<Long> userIds = request.userIds() != null ? request.userIds() : List.of();
+            int deleted = accountManagementService.purgeSurplusAccounts(
+                    userIds, resolveAdminId(null, requesterIdHeader), servletRequest.getRemoteAddr());
+            return ResponseEntity.ok(Map.of("success", true, "message", "Đã xóa " + deleted + " tài khoản thừa.", "deletedCount", deleted));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
     }
 }

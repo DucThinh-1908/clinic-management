@@ -1,14 +1,18 @@
 package com.clinic.clinic_management.service;
 
 import com.clinic.clinic_management.dto.AccountDtos.CreateAccountRequest;
+import com.clinic.clinic_management.dto.AccountDtos.SurplusAccountDto;
 import com.clinic.clinic_management.dto.AuthDtos.UserSummary;
+import com.clinic.clinic_management.dto.StaffSchedulingDtos.StaffCreateRequest;
 import com.clinic.clinic_management.entity.AuditLog;
 import com.clinic.clinic_management.entity.Permission;
 import com.clinic.clinic_management.entity.Role;
 import com.clinic.clinic_management.entity.User;
 import com.clinic.clinic_management.repository.AuditLogRepository;
+import com.clinic.clinic_management.repository.PatientRepository;
 import com.clinic.clinic_management.repository.PermissionRepository;
 import com.clinic.clinic_management.repository.RoleRepository;
+import com.clinic.clinic_management.repository.StaffRepository;
 import com.clinic.clinic_management.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -37,7 +41,19 @@ public class AccountManagementService {
     private AuditLogRepository auditLogRepository;
 
     @Autowired
+    private StaffRepository staffRepository;
+
+    @Autowired
+    private PatientRepository patientRepository;
+
+    @Autowired
     private AuthService authService;
+
+    @Autowired
+    private KeycloakAdminClient keycloakAdminClient;
+
+    @Autowired
+    private StaffSchedulingService staffSchedulingService;
 
     @Autowired
     private RolePermissionService rolePermissionService;
@@ -91,8 +107,8 @@ public class AccountManagementService {
                 ? request.getPassword().trim()
                 : "CarePlus@123";
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        user.setEmail(request.getEmail() != null ? request.getEmail().trim() : null);
-        user.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
+        user.setEmail(request.getEmail() != null && !request.getEmail().isBlank() ? request.getEmail().trim() : null);
+        user.setPhone(request.getPhone() != null && !request.getPhone().isBlank() ? request.getPhone().trim() : null);
         user.setIsActive(true);
         user.setIsVerified(true);
         user.setCreatedAt(LocalDateTime.now());
@@ -110,6 +126,28 @@ public class AccountManagementService {
         }
 
         User saved = userRepository.save(user);
+
+        // Bác sĩ cần có hồ sơ nhân viên và hồ sơ bác sĩ thì mới xuất hiện khi đặt lịch
+        if (saved.getRoles().stream().anyMatch(r -> "doctor".equalsIgnoreCase(r.getCode()))) {
+            if (request.getDepartmentId() == null) {
+                throw new IllegalArgumentException("Bác sĩ bắt buộc phải được gán Khoa/Phòng ban công tác.");
+            }
+            StaffCreateRequest staff = new StaffCreateRequest();
+            staff.userId = saved.getId();
+            staff.roleCode = "doctor";
+            staff.fullName = request.getFullName();
+            staff.gender = request.getGender();
+            staff.departmentId = request.getDepartmentId();
+            staff.specialty = request.getSpecialty();
+            staff.qualification = request.getQualification();
+            staff.licenseNumber = request.getLicenseNumber();
+            staff.consultationFee = request.getConsultationFee();
+            staffSchedulingService.createStaff(staff, adminId, ipAddress);
+        }
+
+        // Tạo luôn trên Keycloak; nếu Keycloak lỗi thì transaction rollback, không lưu tài khoản nội bộ
+        keycloakAdminClient.createUser(saved.getUsername(), saved.getEmail(), request.getFullName(), rawPassword,
+                saved.getRoles().stream().map(Role::getCode).collect(Collectors.toList()));
 
         // Audit log
         AuditLog log = new AuditLog(adminId, "CREATE_USER", "users", String.valueOf(saved.getId()),
@@ -162,6 +200,8 @@ public class AccountManagementService {
     @Transactional
     public Map<String, Object> syncUsersFromKeycloak() {
         int syncedCount = 0;
+        int lockedCount = 0;
+        List<SurplusAccountDto> surplusAccounts = List.of();
         try {
             java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
 
@@ -212,20 +252,30 @@ public class AccountManagementService {
                 }
             } catch (Exception ignored) {}
 
-            // 3. Lấy danh sách toàn bộ users từ clinic-realm
-            java.net.http.HttpRequest usersReq = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users"))
-                    .header("Authorization", "Bearer " + token)
-                    .GET()
-                    .build();
-            java.net.http.HttpResponse<String> usersRes = client.send(usersReq, java.net.http.HttpResponse.BodyHandlers.ofString());
-            String usersBody = usersRes.body();
+            // 3. Lấy danh sách toàn bộ users từ clinic-realm (Keycloak chỉ trả tối đa 100 user mỗi lần nên phải phân trang)
+            final int pageSize = 100;
+            List<String> userChunks = new ArrayList<>();
+            for (int first = 0; ; first += pageSize) {
+                java.net.http.HttpRequest usersReq = java.net.http.HttpRequest.newBuilder()
+                        .uri(java.net.URI.create(keycloakServerUrl + "/admin/realms/clinic-realm/users?first=" + first + "&max=" + pageSize))
+                        .header("Authorization", "Bearer " + token)
+                        .GET()
+                        .build();
+                java.net.http.HttpResponse<String> usersRes = client.send(usersReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+                if (usersRes.statusCode() != 200) {
+                    return Map.of("success", false, "message", "Không thể lấy danh sách tài khoản từ Keycloak.");
+                }
 
-            // Phân tách các phần tử theo dấu phẩy giữa các object
-            String cleaned = usersBody.trim();
-            if (cleaned.startsWith("[")) cleaned = cleaned.substring(1);
-            if (cleaned.endsWith("]")) cleaned = cleaned.substring(0, cleaned.length() - 1);
-            String[] userChunks = cleaned.split("(?<=\\})\\s*,\\s*(?=\\{)");
+                // Phân tách các phần tử theo dấu phẩy giữa các object
+                String cleaned = usersRes.body().trim();
+                if (cleaned.startsWith("[")) cleaned = cleaned.substring(1);
+                if (cleaned.endsWith("]")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+                if (cleaned.isBlank()) break;
+                String[] page = cleaned.split("(?<=\\})\\s*,\\s*(?=\\{)");
+                userChunks.addAll(Arrays.asList(page));
+                if (page.length < pageSize) break;
+            }
+            Set<Long> presentUserIds = new HashSet<>();
 
             for (String chunk : userChunks) {
                 Matcher idM = Pattern.compile("\"id\"\\s*:\\s*\"([^\"]+)\"").matcher(chunk);
@@ -256,12 +306,109 @@ public class AccountManagementService {
                     } catch (Exception ignored) {}
                 }
 
-                authService.syncKeycloakUser(username, email, username, roleCodes, null, "127.0.0.1");
+                var synced = authService.syncKeycloakUser(username, email, username, roleCodes, null, "127.0.0.1");
+                if (synced.getUser() != null) {
+                    presentUserIds.add(synced.getUser().getId());
+                }
                 syncedCount++;
+            }
+
+            // 4. Khóa các tài khoản đã bị xóa trên Keycloak. Bỏ qua nếu có user không đọc được, tránh khóa nhầm
+            if (syncedCount > 0 && syncedCount == userChunks.size()) {
+                lockedCount = lockAccountsDeletedFromKeycloak(presentUserIds);
+                surplusAccounts = findSurplusAccounts(presentUserIds);
             }
         } catch (Exception e) {
             System.err.println("Lỗi đồng bộ Keycloak: " + e.getMessage());
+            return Map.of("success", false, "message", "Không thể đồng bộ với Keycloak: " + e.getMessage());
         }
-        return Map.of("success", true, "message", "Đã đồng bộ thành công " + syncedCount + " tài khoản và phân quyền.", "syncedCount", syncedCount);
+        String message = "Đã đồng bộ thành công " + syncedCount + " tài khoản và phân quyền.";
+        if (lockedCount > 0) {
+            message += " Đã khóa " + lockedCount + " tài khoản không còn trên Keycloak.";
+        }
+        return Map.of("success", true, "message", message, "syncedCount", syncedCount, "lockedCount", lockedCount, "surplusAccounts", surplusAccounts);
+    }
+
+    private List<SurplusAccountDto> findSurplusAccounts(Set<Long> presentUserIds) {
+        return userRepository.findAll().stream()
+                .filter(u -> !presentUserIds.contains(u.getId()))
+                .map(u -> new SurplusAccountDto(u.getId(), u.getUsername(), u.getEmail(), staffRepository.existsByUserId(u.getId())))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Xóa hẳn các tài khoản thừa mà quản trị viên đã xác nhận. Đồng bộ lại với Keycloak ngay trước khi xóa
+     * để không xóa nhầm tài khoản vừa được tạo trên Keycloak.
+     */
+    @Transactional
+    public int purgeSurplusAccounts(Collection<Long> confirmedUserIds, Long adminId, String ipAddress) {
+        if (adminId == null || userRepository.findById(adminId).filter(this::isAdmin).isEmpty()) {
+            throw new SecurityException("Chỉ quản trị hệ thống mới được xóa tài khoản.");
+        }
+        Map<String, Object> syncResult = syncUsersFromKeycloak();
+        if (!Boolean.TRUE.equals(syncResult.get("success"))) {
+            throw new IllegalArgumentException(String.valueOf(syncResult.get("message")));
+        }
+        @SuppressWarnings("unchecked")
+        List<SurplusAccountDto> surplus = (List<SurplusAccountDto>) syncResult.get("surplusAccounts");
+        return deleteSurplusAccounts(surplus, confirmedUserIds, adminId, ipAddress);
+    }
+
+    @Transactional
+    public int deleteSurplusAccounts(List<SurplusAccountDto> surplus, Collection<Long> confirmedUserIds, Long adminId, String ipAddress) {
+        int deletedCount = 0;
+        for (SurplusAccountDto account : surplus) {
+            // staff.user_id là NOT NULL + ON DELETE CASCADE: xóa tài khoản sẽ mất cả hồ sơ nhân viên nên bỏ qua
+            if (!confirmedUserIds.contains(account.id()) || account.hasStaffProfile() || account.id().equals(adminId)) {
+                continue;
+            }
+            // Giữ lại hồ sơ bệnh nhân, chỉ gỡ liên kết tài khoản
+            patientRepository.findByUserId(account.id()).ifPresent(p -> {
+                p.setUserId(null);
+                patientRepository.saveAndFlush(p);
+            });
+            userRepository.deleteById(account.id());
+            auditLogRepository.save(new AuditLog(adminId, "DELETE_USER", "users", String.valueOf(account.id()),
+                    "{\"username\":\"" + account.username() + "\",\"reason\":\"Không có trên Keycloak\"}", ipAddress));
+            deletedCount++;
+        }
+        return deletedCount;
+    }
+
+    /**
+     * Khóa (không xóa) các tài khoản từng có trên Keycloak nhưng nay không còn.
+     * Không xóa vì users liên kết ON DELETE CASCADE tới staff, kéo theo hồ sơ nhân viên, lịch trực, chấm công...
+     * Tài khoản chỉ tạo trong ứng dụng, chưa từng có trên Keycloak, không bị ảnh hưởng.
+     */
+    @Transactional
+    public int lockAccountsDeletedFromKeycloak(Set<Long> presentUserIds) {
+        List<User> activeUsers = userRepository.findAll().stream()
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
+                .collect(Collectors.toList());
+        long activeAdminCount = activeUsers.stream().filter(this::isAdmin).count();
+
+        int lockedCount = 0;
+        for (User user : activeUsers) {
+            String userId = String.valueOf(user.getId());
+            if (presentUserIds.contains(user.getId())
+                    || !auditLogRepository.existsByEntityNameAndEntityIdAndAction("users", userId, "KEYCLOAK_LOGIN")) {
+                continue;
+            }
+            if (isAdmin(user)) {
+                if (activeAdminCount <= 1) continue; // Luôn giữ lại ít nhất một quản trị viên hoạt động
+                activeAdminCount--;
+            }
+            user.setIsActive(false);
+            user.setUpdatedAt(LocalDateTime.now());
+            userRepository.save(user);
+            auditLogRepository.save(new AuditLog(null, "KEYCLOAK_DELETED", "users", userId,
+                    "{\"reason\":\"Tài khoản đã bị xóa trên Keycloak\"}", "127.0.0.1"));
+            lockedCount++;
+        }
+        return lockedCount;
+    }
+
+    private boolean isAdmin(User user) {
+        return user.getRoles() != null && user.getRoles().stream().anyMatch(r -> "admin".equalsIgnoreCase(r.getCode()));
     }
 }

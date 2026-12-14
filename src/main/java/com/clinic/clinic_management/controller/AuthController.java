@@ -121,8 +121,10 @@ public class AuthController {
             List<String> permissionsList = (List<String>) payload.get("permissions");
             Set<String> permissions = permissionsList != null ? new HashSet<>(permissionsList) : Collections.emptySet();
 
-            LoginResponse response = authService.syncKeycloakUser(username, email, fullName, roles, permissions, getClientIp(request));
+            LoginResponse response = authService.loginKeycloakUser(username, email, fullName, roles, permissions, getClientIp(request));
             return ResponseEntity.ok(response);
+        } catch (org.springframework.security.authentication.LockedException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }

@@ -60,8 +60,12 @@ public class StaffSchedulingController {
     }
 
     @GetMapping("/staff/me")
-    public ResponseEntity<?> getMyStaffProfile(@RequestParam Long userId) {
-        return staffSchedulingService.getStaffByUserId(userId)
+    public ResponseEntity<?> getMyStaffProfile(@RequestParam(required = false) Long userId) {
+        Long actorId = authService.resolveActorId(userId);
+        Long targetId = userId != null ? userId : actorId;
+        // Trang quản trị xem hồ sơ nhân viên của tài khoản khác khi phân vai trò
+        if (!targetId.equals(actorId)) authService.validateRoleCatalogAccess(actorId);
+        return staffSchedulingService.getStaffByUserId(targetId)
                 .map(s -> ResponseEntity.ok(staffSchedulingService.getStaffById(s.getId())))
                 .orElse(ResponseEntity.ok(null));
     }
@@ -81,7 +85,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            StaffResponse res = staffSchedulingService.createStaff(req, actorUserId, getClientIp(request));
+            StaffResponse res = staffSchedulingService.createStaff(req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Thêm mới hồ sơ nhân sự thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -109,7 +113,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            StaffResponse res = staffSchedulingService.changeStaffStatus(id, req, actorUserId, getClientIp(request));
+            StaffResponse res = staffSchedulingService.changeStaffStatus(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             String msg = "RESIGNED".equalsIgnoreCase(req.status) ? "Đã ghi nhận thôi việc nhân sự thành công." : "Cập nhật trạng thái nhân viên thành công.";
             return ResponseEntity.ok(Map.of("success", true, "message", msg, "data", res));
         } catch (Exception e) {
@@ -131,7 +135,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            DepartmentResponse res = staffSchedulingService.createDepartment(req, actorUserId, getClientIp(request));
+            DepartmentResponse res = staffSchedulingService.createDepartment(req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Thêm chuyên khoa / phòng ban thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -145,7 +149,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            DepartmentResponse res = staffSchedulingService.updateDepartment(id, req, actorUserId, getClientIp(request));
+            DepartmentResponse res = staffSchedulingService.updateDepartment(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Cập nhật thông tin chuyên khoa thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -158,7 +162,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            DepartmentResponse res = staffSchedulingService.toggleDepartmentStatus(id, actorUserId, getClientIp(request));
+            DepartmentResponse res = staffSchedulingService.toggleDepartmentStatus(id, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Thay đổi trạng thái chuyên khoa thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -177,7 +181,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            ClinicRoomResponse res = staffSchedulingService.createRoom(req, actorUserId, getClientIp(request));
+            ClinicRoomResponse res = staffSchedulingService.createRoom(req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Thêm phòng khám mới thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -191,7 +195,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            ClinicRoomResponse res = staffSchedulingService.updateRoom(id, req, actorUserId, getClientIp(request));
+            ClinicRoomResponse res = staffSchedulingService.updateRoom(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Cập nhật phòng khám thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -204,7 +208,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            ClinicRoomResponse res = staffSchedulingService.toggleRoomAvailability(id, actorUserId, getClientIp(request));
+            ClinicRoomResponse res = staffSchedulingService.toggleRoomAvailability(id, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Cập nhật trạng thái sẵn sàng của phòng khám thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -240,7 +244,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            ScheduleResponse res = staffSchedulingService.createSchedule(req, actorUserId, getClientIp(request));
+            ScheduleResponse res = staffSchedulingService.createSchedule(req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Phân lịch làm việc thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -253,7 +257,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            List<ScheduleResponse> list = staffSchedulingService.batchCreateSchedules(req, actorUserId, getClientIp(request));
+            List<ScheduleResponse> list = staffSchedulingService.batchCreateSchedules(req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Đã phân lịch hàng loạt thành công (" + list.size() + " ca trực).", "data", list));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -267,7 +271,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            ScheduleResponse res = staffSchedulingService.updateSchedule(id, req, actorUserId, getClientIp(request));
+            ScheduleResponse res = staffSchedulingService.updateSchedule(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Cập nhật lịch làm việc thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -280,7 +284,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            staffSchedulingService.deleteSchedule(id, actorUserId, getClientIp(request));
+            staffSchedulingService.deleteSchedule(id, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Hủy lịch làm việc thành công."));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -293,10 +297,10 @@ public class StaffSchedulingController {
     @PostMapping("/leave-swap")
     public ResponseEntity<?> createLeaveSwapRequest(
             @RequestBody LeaveSwapCreateRequest req,
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            LeaveSwapResponse res = staffSchedulingService.createLeaveSwapRequest(req, actorUserId, getClientIp(request));
+            LeaveSwapResponse res = staffSchedulingService.createLeaveSwapRequest(req, authService.resolveActorId(actorUserId), getClientIp(request));
             String typeName = "LEAVE".equalsIgnoreCase(req.requestType) ? "xin nghỉ phép" : "đổi ca trực";
             return ResponseEntity.ok(Map.of("success", true, "message", "Đã gửi yêu cầu " + typeName + " đến Quản lý xét duyệt.", "data", res));
         } catch (Exception e) {
@@ -306,10 +310,10 @@ public class StaffSchedulingController {
 
     @GetMapping("/leave-swap")
     public ResponseEntity<?> getLeaveSwapRequests(
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             @RequestParam(required = false) String status) {
         try {
-            List<LeaveSwapResponse> list = staffSchedulingService.getLeaveSwapRequests(actorUserId, status);
+            List<LeaveSwapResponse> list = staffSchedulingService.getLeaveSwapRequests(authService.resolveActorId(actorUserId), status);
             return ResponseEntity.ok(list);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -320,10 +324,10 @@ public class StaffSchedulingController {
     public ResponseEntity<?> reviewLeaveSwapRequest(
             @PathVariable Long id,
             @RequestBody LeaveSwapReviewRequest req,
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            LeaveSwapResponse res = staffSchedulingService.reviewLeaveSwapRequest(id, req, actorUserId, getClientIp(request));
+            LeaveSwapResponse res = staffSchedulingService.reviewLeaveSwapRequest(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             String act = "APPROVED".equalsIgnoreCase(req.status) ? "Phê duyệt" : "Từ chối";
             return ResponseEntity.ok(Map.of("success", true, "message", act + " yêu cầu thành công.", "data", res));
         } catch (Exception e) {
@@ -337,10 +341,10 @@ public class StaffSchedulingController {
     @PostMapping("/attendance/check-in")
     public ResponseEntity<?> checkIn(
             @RequestBody(required = false) AttendanceCheckInRequest req,
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            AttendanceResponse res = staffSchedulingService.checkIn(actorUserId, req, getClientIp(request));
+            AttendanceResponse res = staffSchedulingService.checkIn(authService.resolveActorId(actorUserId), req, getClientIp(request));
             String statusText = "ON_TIME".equalsIgnoreCase(res.status) ? "đúng giờ" : "vào ca trễ";
             return ResponseEntity.ok(Map.of("success", true, "message", "Điểm danh Check-in thành công (" + statusText + ").", "data", res));
         } catch (Exception e) {
@@ -351,10 +355,10 @@ public class StaffSchedulingController {
     @PostMapping("/attendance/check-out")
     public ResponseEntity<?> checkOut(
             @RequestBody(required = false) AttendanceCheckOutRequest req,
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            AttendanceResponse res = staffSchedulingService.checkOut(actorUserId, req, getClientIp(request));
+            AttendanceResponse res = staffSchedulingService.checkOut(authService.resolveActorId(actorUserId), req, getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Điểm danh Check-out kết thúc ca thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -363,11 +367,11 @@ public class StaffSchedulingController {
 
     @GetMapping("/attendance/my")
     public ResponseEntity<?> getMyAttendance(
-            @RequestParam Long actorUserId,
+            @RequestParam(required = false) Long actorUserId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
         try {
-            List<AttendanceResponse> list = staffSchedulingService.getMyAttendance(actorUserId, startDate, endDate);
+            List<AttendanceResponse> list = staffSchedulingService.getMyAttendance(authService.resolveActorId(actorUserId), startDate, endDate);
             return ResponseEntity.ok(list);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));

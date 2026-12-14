@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import type {
   InvoiceDetail,
   PaymentItem,
@@ -34,6 +34,7 @@ interface MedicalCandidate {
   invoiceCreated?: boolean
   invoiceId?: number
   invoiceCode?: string
+  invoiceStatus?: InvoiceDetail['status']
 }
 
 export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentUser }) => {
@@ -42,11 +43,12 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
 
   // Thông báo hệ thống
   const [alertMessage, setAlertMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
+  const alertTimer = useRef<number | undefined>(undefined)
   const showAlert = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     setAlertMessage({ text, type })
-    setTimeout(() => {
-      setAlertMessage(null)
-    }, 4500)
+    // Hủy hẹn giờ cũ để thông báo mới không bị ẩn sớm
+    clearTimeout(alertTimer.current)
+    alertTimer.current = window.setTimeout(() => setAlertMessage(null), type === 'error' ? 8000 : 4500)
   }
 
   // Quyền hạn
@@ -61,6 +63,8 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
   const [loadingCandidates, setLoadingCandidates] = useState<boolean>(false)
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDetail | null>(null)
   const [loadingInvoice, setLoadingInvoice] = useState<boolean>(false)
+
+  const selectedCandidate = candidates.find(c => c.medicalRecordId === selectedInvoice?.medicalRecordId)
 
   // Form giảm giá / BHYT
   const [insuranceRate, setInsuranceRate] = useState<string>('0')
@@ -234,10 +238,10 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
   // =========================================================================
   // XỬ LÝ LẬP HÓA ĐƠN & CHI TIẾT
   // =========================================================================
-  const handleSelectCandidate = async (cand: MedicalCandidate) => {
+  const handleSelectCandidate = async (cand: MedicalCandidate, createNew = false) => {
     setLoadingInvoice(true)
     try {
-      if (cand.invoiceId) {
+      if (cand.invoiceId && !createNew) {
         const res = await fetch(`/api/billing/invoices/${cand.invoiceId}`)
         if (res.ok) {
           const data: InvoiceDetail = await res.json()
@@ -633,10 +637,17 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
         {/* THÔNG BÁO ALERT */}
         {alertMessage && (
           <div
+            role="alert"
             style={{
+              position: 'fixed',
+              top: '20px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 1100,
+              width: 'min(560px, calc(100vw - 32px))',
+              gap: '12px',
               padding: '12px 18px',
               borderRadius: '10px',
-              marginBottom: '16px',
               fontSize: '13.5px',
               fontWeight: 600,
               background: alertMessage.type === 'success' ? '#f0fdf4' : alertMessage.type === 'error' ? '#fef2f2' : '#eff6ff',
@@ -645,7 +656,7 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+              boxShadow: '0 10px 30px rgba(15,23,42,0.22)'
             }}
           >
             <span>{alertMessage.text}</span>
@@ -818,9 +829,14 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
                             </div>
                           </div>
                           {cand.invoiceCreated ? (
-                            <span style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700 }}>
-                              Đã lập HĐ
-                            </span>
+                            (() => {
+                              const badge = getStatusBadge(cand.invoiceStatus || 'UNPAID')
+                              return (
+                                <span style={{ background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                  {badge.label}
+                                </span>
+                              )
+                            })()
                           ) : (
                             <span style={{ background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700 }}>
                               Chờ lập HĐ
@@ -836,7 +852,7 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
                         <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px' }}>
                           <span style={{ color: '#94a3b8' }}>Hồ sơ: {cand.recordCode}</span>
                           <span style={{ color: '#087f8c', fontWeight: 800 }}>
-                            {cand.invoiceCreated ? 'Xem chi tiết & thu tiền' : 'Lập hóa đơn ngay'}
+                            {!cand.invoiceCreated ? 'Lập hóa đơn ngay' : cand.invoiceStatus && cand.invoiceStatus !== 'UNPAID' ? 'Xem chi tiết' : 'Xem chi tiết & thu tiền'}
                           </span>
                         </div>
                       </div>
@@ -1040,7 +1056,7 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
                   </div>
 
                   {/* FORM ÁP DỤNG BHYT & GIẢM TRỪ */}
-                  {selectedInvoice.status !== 'PAID' && (
+                  {selectedInvoice.status === 'UNPAID' && (
                     <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                       <h3 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                         Áp dụng bảo hiểm y tế / Giảm trừ viện phí
@@ -1132,7 +1148,34 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
                   )}
 
                   {/* FORM THU TIỀN VIỆN PHÍ */}
-                  {selectedInvoice.status !== 'PAID' ? (
+                  {(selectedInvoice.status === 'CANCELLED' || selectedInvoice.status === 'REFUNDED') ? (
+                    <div
+                      style={{
+                        background: getStatusBadge(selectedInvoice.status).bg,
+                        borderRadius: '16px',
+                        border: `1.5px solid ${getStatusBadge(selectedInvoice.status).border}`,
+                        padding: '24px',
+                        textAlign: 'center'
+                      }}
+                    >
+                      <div style={{ fontSize: '16px', fontWeight: 800, color: getStatusBadge(selectedInvoice.status).color, marginBottom: '4px' }}>
+                        {selectedInvoice.status === 'CANCELLED' ? 'Hóa đơn này đã được hủy' : 'Hóa đơn này đã được hoàn tiền'}
+                      </div>
+                      <div style={{ fontSize: '12.5px', color: '#475569', marginBottom: '16px' }}>
+                        {selectedInvoice.note || 'Không thể thu tiền hay hủy lại hóa đơn này.'}
+                      </div>
+                      {selectedCandidate && selectedCandidate.invoiceId === selectedInvoice.id && (
+                        <button
+                          type="button"
+                          disabled={loadingInvoice}
+                          onClick={() => handleSelectCandidate(selectedCandidate, true)}
+                          style={{ padding: '10px 20px', background: '#087f8c', color: '#ffffff', borderRadius: '8px', border: 'none', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          {loadingInvoice ? 'Đang xử lý...' : 'Lập hóa đơn mới cho phiên khám này'}
+                        </button>
+                      )}
+                    </div>
+                  ) : selectedInvoice.status === 'UNPAID' ? (
                     <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
                         <div>
@@ -1728,6 +1771,7 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
                   <textarea
                     rows={3}
                     required
+                    maxLength={150}
                     value={refundReason}
                     onChange={e => setRefundReason(e.target.value)}
                     placeholder="VD: Bệnh nhân đổi ý không làm xét nghiệm, Bác sĩ chỉ định hủy bớt dịch vụ..."

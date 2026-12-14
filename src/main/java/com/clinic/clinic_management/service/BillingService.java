@@ -206,6 +206,9 @@ public class BillingService {
         if ("PAID".equalsIgnoreCase(invoice.getStatus())) {
             throw new IllegalStateException("Hóa đơn đã được thanh toán, không thể thay đổi mức bảo hiểm hoặc giảm giá");
         }
+        if (!"UNPAID".equalsIgnoreCase(invoice.getStatus())) {
+            throw new IllegalStateException("Hóa đơn đã hủy hoặc đã hoàn tiền, không thể thay đổi mức bảo hiểm hoặc giảm giá");
+        }
 
         BigDecimal subtotal = invoice.getTotalServiceAmount().add(invoice.getTotalMedicineAmount());
         BigDecimal insurancePaid = BigDecimal.ZERO;
@@ -230,7 +233,7 @@ public class BillingService {
         invoice.setFinalAmount(finalAmount);
 
         if (req.getDiscountReason() != null && !req.getDiscountReason().trim().isEmpty()) {
-            invoice.setNote((invoice.getNote() != null ? invoice.getNote() + " | " : "") + "Khấu trừ: " + req.getDiscountReason().trim());
+            appendNote(invoice, "Khấu trừ: " + req.getDiscountReason().trim());
         }
 
         Invoice saved = invoiceRepository.save(invoice);
@@ -252,7 +255,7 @@ public class BillingService {
             throw new IllegalStateException("Hóa đơn này đã hoàn tất thanh toán trước đó");
         }
         if ("CANCELLED".equalsIgnoreCase(invoice.getStatus()) || "REFUNDED".equalsIgnoreCase(invoice.getStatus())) {
-            throw new IllegalStateException("Hóa đơn đang ở trạng thái " + invoice.getStatus() + ", không thể thu tiền");
+            throw new IllegalStateException("Hóa đơn đã hủy hoặc đã hoàn tiền, không thể thu tiền");
         }
 
         BigDecimal paidAmount = req.getAmount() != null ? req.getAmount() : invoice.getFinalAmount();
@@ -399,13 +402,17 @@ public class BillingService {
         if (req.getReason() == null || req.getReason().trim().isEmpty()) {
             throw new IllegalArgumentException("Bắt buộc phải nhập lý do khi thực hiện hủy hoặc hoàn tiền viện phí");
         }
+        if (req.getReason().trim().length() > 150) {
+            throw new IllegalArgumentException("Lý do hủy hoặc hoàn tiền tối đa 150 ký tự");
+        }
 
         Invoice invoice = invoiceRepository.findById(req.getInvoiceId())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hóa đơn ID: " + req.getInvoiceId()));
 
         String oldStatus = invoice.getStatus();
         if ("CANCELLED".equalsIgnoreCase(oldStatus) || "REFUNDED".equalsIgnoreCase(oldStatus)) {
-            throw new IllegalStateException("Hóa đơn đã ở trạng thái " + oldStatus + ", không thể thao tác lại");
+            throw new IllegalStateException("CANCELLED".equalsIgnoreCase(oldStatus)
+                    ? "Hóa đơn này đã được hủy trước đó" : "Hóa đơn này đã được hoàn tiền trước đó");
         }
 
         Long actorStaffId = resolveCashierStaffId(req.getActorId());
@@ -414,8 +421,7 @@ public class BillingService {
         if ("PAID".equalsIgnoreCase(oldStatus)) {
             // Hoàn tiền cho hóa đơn đã thu
             invoice.setStatus("REFUNDED");
-            invoice.setNote((invoice.getNote() != null ? invoice.getNote() + " | " : "")
-                    + "Hoàn tiền bởi " + actorName + " lúc "
+            appendNote(invoice, "Hoàn tiền bởi " + actorName + " lúc "
                     + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy"))
                     + ". Lý do: " + req.getReason().trim());
 
@@ -433,8 +439,7 @@ public class BillingService {
         } else {
             // Hủy hóa đơn chưa thanh toán
             invoice.setStatus("CANCELLED");
-            invoice.setNote((invoice.getNote() != null ? invoice.getNote() + " | " : "")
-                    + "Hủy hóa đơn bởi " + actorName + ". Lý do: " + req.getReason().trim());
+            appendNote(invoice, "Hủy hóa đơn bởi " + actorName + ". Lý do: " + req.getReason().trim());
         }
 
         Invoice saved = invoiceRepository.save(invoice);
@@ -753,6 +758,12 @@ public class BillingService {
         }
     }
 
+    /** Nối ghi chú; cột chỉ chứa 255 ký tự nên khi quá dài thì giữ phần mới nhất để không làm hỏng thao tác */
+    private static void appendNote(Invoice invoice, String text) {
+        String note = invoice.getNote() != null && !invoice.getNote().isBlank() ? invoice.getNote() + " | " + text : text;
+        invoice.setNote(note.length() > 255 ? "…" + note.substring(note.length() - 254) : note);
+    }
+
     private Long resolveCashierStaffId(Long idOrUserId) {
         if (idOrUserId == null) {
             return staffRepository.findByStaffCode("TN001").map(Staff::getId).orElse(7L);
@@ -873,6 +884,7 @@ public class BillingService {
                 dto.setInvoiceCreated(true);
                 dto.setInvoiceId(existingInv.get().getId());
                 dto.setInvoiceCode(existingInv.get().getInvoiceCode());
+                dto.setInvoiceStatus(existingInv.get().getStatus());
             } else {
                 dto.setInvoiceCreated(false);
             }

@@ -315,6 +315,16 @@ public class AuthService {
         }
     }
 
+    /** userId chỉ dùng khi gọi nội bộ; với request HTTP quyền luôn lấy từ JWT đã xác thực */
+    public boolean hasAnyAuthority(Long userId, String... allowed) {
+        return !Collections.disjoint(getActorAuthorities(userId), Set.of(allowed));
+    }
+
+    /** Request hiện tại có JWT hợp lệ của một tài khoản nội bộ đang hoạt động */
+    public boolean isSignedIn() {
+        return findVerifiedUser().isPresent();
+    }
+
     public boolean isAdmin(Long userId) {
         return getActorAuthorities(userId).contains("ROLE_ADMIN");
     }
@@ -368,13 +378,47 @@ public class AuthService {
      * Tài khoản nội bộ ứng với JWT đã xác thực của request hiện tại, không dựa vào userId do trình duyệt gửi lên
      */
     public User getVerifiedUser() {
+        return findVerifiedUser().orElseThrow(() ->
+                new SecurityException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."));
+    }
+
+    private Optional<User> findVerifiedUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwtAuth) {
             String email = jwtAuth.getToken().getClaimAsString("email");
-            Optional<User> user = findUserForKeycloak(jwtAuth.getName(), email != null && !email.isBlank() ? email.trim() : null);
-            if (user.isPresent() && !Boolean.FALSE.equals(user.get().getIsActive())) return user.get();
+            return findUserForKeycloak(jwtAuth.getName(), email != null && !email.isBlank() ? email.trim() : null)
+                    .filter(user -> !Boolean.FALSE.equals(user.getIsActive()));
         }
-        throw new SecurityException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.");
+        return Optional.empty();
+    }
+
+    /**
+     * Đồng bộ tài khoản khi đăng nhập: username, email, vai trò và quyền đều lấy từ JWT đã xác thực,
+     * không nhận từ nội dung trình duyệt gửi lên
+     */
+    @Transactional
+    public LoginResponse loginVerifiedKeycloakUser(String ipAddress) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!(auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwtAuth)) {
+            throw new SecurityException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.");
+        }
+        org.springframework.security.oauth2.jwt.Jwt jwt = jwtAuth.getToken();
+        Set<String> permissions = new HashSet<>();
+        if (jwt.getClaims().get("permissions") instanceof Collection<?> direct) {
+            direct.forEach(p -> permissions.add(String.valueOf(p)));
+        } else if (jwt.getClaims().get("resource_access") instanceof Map<?, ?> clients) {
+            permissions.addAll(roleNames(clients.get("clinic-frontend")));
+        }
+        return loginKeycloakUser(jwtAuth.getName(), jwt.getClaimAsString("email"), jwt.getClaimAsString("name"),
+                roleNames(jwt.getClaims().get("realm_access")), permissions, ipAddress);
+    }
+
+    private static Set<String> roleNames(Object access) {
+        Set<String> names = new HashSet<>();
+        if (access instanceof Map<?, ?> map && map.get("roles") instanceof Collection<?> roles) {
+            roles.forEach(role -> names.add(String.valueOf(role)));
+        }
+        return names;
     }
 
     /**

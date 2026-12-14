@@ -24,28 +24,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
       return
     }
     setLoading(true)
-    const parsed = authClient.tokenParsed as any
-    const rawRoles: string[] = parsed.realm_access?.roles || []
-    const filteredRoles = rawRoles.filter(
-      (r: string) => !['offline_access', 'uma_authorization', 'default-roles-clinic-realm'].includes(r)
-    )
-    const effectiveRoles = filteredRoles.length > 0 ? filteredRoles : ['patient']
-
-    const tokenPermissions: string[] = Array.isArray(parsed.permissions)
-      ? parsed.permissions
-      : (parsed.resource_access?.['clinic-frontend']?.roles || [])
-
+    // Máy chủ tự đọc tài khoản, vai trò và quyền từ token
     try {
       const res = await fetch('/api/auth/sync-keycloak', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: parsed.preferred_username || parsed.email || parsed.name || 'user',
-          email: parsed.email || '',
-          fullName: parsed.name || '',
-          roles: effectiveRoles,
-          permissions: tokenPermissions,
-        }),
+        headers: { Authorization: `Bearer ${authClient.token}` },
       })
       const data = await res.json()
       if (data.success && data.user) {

@@ -1,14 +1,23 @@
 package com.clinic.clinic_management.config;
 
+import com.clinic.clinic_management.service.AuthService;
+import com.clinic.clinic_management.service.StaffAccess;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 @Configuration
 @EnableWebSecurity
@@ -18,8 +27,28 @@ public class SecurityConfig {
     @Autowired
     private JwtAuthConverter jwtAuthConverter;
 
+    @Autowired
+    private AuthService authService;
+
+    private static final String SESSION_INVALID = "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.";
+
+    /** Tài khoản đang hoạt động và có ít nhất một vai trò / quyền trong danh sách */
+    private AuthorizationManager<RequestAuthorizationContext> staff(String... authorities) {
+        return (authentication, context) -> new AuthorizationDecision(
+                authService.isSignedIn() && authService.hasAnyAuthority(null, authorities));
+    }
+
+    private static void writeError(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("application/json");
+        response.getWriter().write("{\"success\":false,\"message\":\"" + message + "\"}");
+    }
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        AuthorizationManager<RequestAuthorizationContext> signedIn =
+                (authentication, context) -> new AuthorizationDecision(authService.isSignedIn());
         http
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -34,11 +63,48 @@ public class SecurityConfig {
 
                 // Các API quản trị để Controller & Service tự kiểm tra thẩm quyền theo requesterId và JWT permissions
                 .requestMatchers("/api/admin/**").permitAll()
-                
-                // Các API khác cho phép đi qua
+
+                // Dữ liệu công khai cho khách xem và chọn lịch khám
+                .requestMatchers(HttpMethod.OPTIONS, "/api/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/staff-scheduling/departments", "/api/rooms", "/api/staff-scheduling/rooms",
+                        "/api/appointments/slots", "/api/appointments/departments", "/api/appointments/last-slot", "/api/appointments/doctors",
+                        "/api/medical-examination/services", "/api/medical-examination/service-categories",
+                        "/api/queue/public-board", "/api/database/status").permitAll()
+
+                // Bệnh nhân xem được dữ liệu của chính mình: controller đối chiếu hồ sơ với người đăng nhập
+                .requestMatchers(HttpMethod.GET, "/api/medical-examination/*/patient/*", "/api/medical-examination/vital-signs/history/*",
+                        "/api/pharmacy/prescriptions/patient/*", "/api/billing/invoices/patient/*").access(signedIn)
+
+                // Phân hệ dành cho nhân viên
+                .requestMatchers(HttpMethod.GET, "/api/medical-records").access(staff(StaffAccess.EXAMINATION_VIEW))
+                .requestMatchers(HttpMethod.GET, "/api/medical-examination/print-summary/*").access(staff(StaffAccess.PRINT_SUMMARY))
+                .requestMatchers(HttpMethod.GET, "/api/medical-examination/**").access(staff(StaffAccess.EXAMINATION_VIEW))
+                .requestMatchers("/api/medical-examination/**").access(staff(StaffAccess.EXAMINATION))
+                .requestMatchers(HttpMethod.GET, "/api/pharmacy/medicines/**", "/api/pharmacy/categories",
+                        "/api/pharmacy/prescriptions/**").access(staff(StaffAccess.PRESCRIPTION_VIEW))
+                .requestMatchers(HttpMethod.POST, "/api/pharmacy/check-allergies").access(staff(StaffAccess.PRESCRIPTION_VIEW))
+                .requestMatchers(HttpMethod.POST, "/api/pharmacy/prescriptions").access(staff(StaffAccess.PRESCRIBE))
+                .requestMatchers("/api/pharmacy/**").access(staff(StaffAccess.PHARMACY))
+                .requestMatchers("/api/billing/**").access(staff(StaffAccess.BILLING))
+                .requestMatchers("/api/reports/**").access(staff(StaffAccess.REPORT))
+                .requestMatchers("/api/queue/**").access(staff(StaffAccess.QUEUE))
+                .requestMatchers("/api/staff/me").access(signedIn)
+                .requestMatchers("/api/attendance/all").access(staff(StaffAccess.MANAGEMENT))
+                .requestMatchers(HttpMethod.GET, "/api/staff", "/api/staff/*", "/api/schedules").access(staff(StaffAccess.ANY_STAFF))
+
+                // Mọi API còn lại đều phải đăng nhập; quyền chi tiết do controller và service kiểm tra
+                .requestMatchers("/api/**").access(signedIn)
+
+                // Các đường dẫn giao diện
                 .anyRequest().permitAll()
             )
+            .exceptionHandling(errors -> errors
+                .authenticationEntryPoint((request, response, e) -> writeError(response, 401, SESSION_INVALID))
+                .accessDeniedHandler((request, response, e) -> writeError(response, 403,
+                        "Truy cập bị từ chối: Tài khoản của bạn không có quyền thực hiện chức năng này."))
+            )
             .oauth2ResourceServer(oauth2 -> oauth2
+                .authenticationEntryPoint((request, response, e) -> writeError(response, 401, SESSION_INVALID))
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthConverter))
             );
 

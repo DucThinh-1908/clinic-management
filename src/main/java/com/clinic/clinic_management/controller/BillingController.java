@@ -1,7 +1,10 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.BillingDtos.*;
+import com.clinic.clinic_management.service.AuthService;
 import com.clinic.clinic_management.service.BillingService;
+import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -16,9 +19,19 @@ import java.util.Map;
 public class BillingController {
 
     private final BillingService billingService;
+    private final PatientAccessService patientAccessService;
+    private final AuthService authService;
 
-    public BillingController(BillingService billingService) {
+    public BillingController(BillingService billingService, PatientAccessService patientAccessService, AuthService authService) {
+        this.authService = authService;
+        this.patientAccessService = patientAccessService;
         this.billingService = billingService;
+    }
+
+    /** Lỗi nghiệp vụ: trả thông báo cụ thể để màn hình thu ngân hiển thị */
+    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    public ResponseEntity<Map<String, Object>> handleBusinessError(RuntimeException e) {
+        return ResponseEntity.badRequest().body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
     }
 
     // =========================================================================
@@ -31,6 +44,7 @@ public class BillingController {
 
     @PostMapping({"/invoices", "/invoices/from-record"})
     public ResponseEntity<InvoiceDetailDto> createInvoiceFromMedicalRecord(@RequestBody CreateInvoiceRequest req) {
+        req.setCashierId(authService.resolveActorId(req.getCashierId()));
         return ResponseEntity.ok(billingService.createInvoiceFromMedicalRecord(req));
     }
 
@@ -50,6 +64,7 @@ public class BillingController {
     // =========================================================================
     @PostMapping("/payments")
     public ResponseEntity<PaymentResponseDto> processPayment(@RequestBody ProcessPaymentRequest req) {
+        req.setCashierId(authService.resolveActorId(req.getCashierId()));
         return ResponseEntity.ok(billingService.processPayment(req));
     }
 
@@ -76,6 +91,7 @@ public class BillingController {
     // =========================================================================
     @PostMapping({"/refund", "/invoices/refund"})
     public ResponseEntity<InvoiceDetailDto> refundOrCancelInvoice(@RequestBody RefundInvoiceRequest req) {
+        req.setActorId(authService.resolveActorId(req.getActorId()));
         return ResponseEntity.ok(billingService.refundOrCancelInvoice(req));
     }
 
@@ -104,7 +120,7 @@ public class BillingController {
 
     @GetMapping("/invoices/patient/{patientId}")
     public ResponseEntity<List<InvoiceDetailDto>> getInvoicesByPatient(@PathVariable Long patientId) {
-        return ResponseEntity.ok(billingService.getInvoicesByPatient(patientId));
+        return ResponseEntity.ok(billingService.getInvoicesByPatient(patientAccessService.resolvePatientId(patientId, StaffAccess.BILLING)));
     }
 
     @GetMapping("/stats")

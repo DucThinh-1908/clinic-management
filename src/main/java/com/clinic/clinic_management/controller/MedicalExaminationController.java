@@ -4,6 +4,8 @@ import com.clinic.clinic_management.dto.MedicalExaminationDtos.*;
 import com.clinic.clinic_management.entity.ClinicalService;
 import com.clinic.clinic_management.entity.ServiceCategory;
 import com.clinic.clinic_management.service.MedicalExaminationService;
+import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,8 +16,10 @@ import java.util.List;
 public class MedicalExaminationController {
 
     private final MedicalExaminationService medicalExaminationService;
+    private final PatientAccessService patientAccessService;
 
-    public MedicalExaminationController(MedicalExaminationService medicalExaminationService) {
+    public MedicalExaminationController(MedicalExaminationService medicalExaminationService, PatientAccessService patientAccessService) {
+        this.patientAccessService = patientAccessService;
         this.medicalExaminationService = medicalExaminationService;
     }
 
@@ -30,14 +34,14 @@ public class MedicalExaminationController {
 
     @GetMapping("/vital-signs/patient/{patientId}")
     public ResponseEntity<VitalSignResponse> getLatestVitalSigns(@PathVariable Long patientId) {
-        return medicalExaminationService.getLatestVitalSigns(patientId)
+        return medicalExaminationService.getLatestVitalSigns(patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW))
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.noContent().build());
     }
 
     @GetMapping("/vital-signs/history/{patientId}")
     public ResponseEntity<List<VitalSignResponse>> getVitalSignsHistory(@PathVariable Long patientId) {
-        return ResponseEntity.ok(medicalExaminationService.getVitalSignsHistory(patientId));
+        return ResponseEntity.ok(medicalExaminationService.getVitalSignsHistory(patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW)));
     }
 
     // =========================================================================
@@ -45,7 +49,7 @@ public class MedicalExaminationController {
     // =========================================================================
     @GetMapping("/history/patient/{patientId}")
     public ResponseEntity<List<MedicalRecordSummaryDto>> getPatientMedicalHistory(@PathVariable Long patientId) {
-        List<MedicalRecordSummaryDto> history = medicalExaminationService.getPatientMedicalHistory(patientId);
+        List<MedicalRecordSummaryDto> history = medicalExaminationService.getPatientMedicalHistory(patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW));
         return ResponseEntity.ok(history);
     }
 
@@ -100,7 +104,7 @@ public class MedicalExaminationController {
 
     @GetMapping("/lab-orders/patient/{patientId}")
     public ResponseEntity<List<LabOrderSummaryDto>> getLabOrdersByPatient(@PathVariable Long patientId) {
-        List<LabOrderSummaryDto> orders = medicalExaminationService.getLabOrdersByPatient(patientId);
+        List<LabOrderSummaryDto> orders = medicalExaminationService.getLabOrdersByPatient(patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW));
         return ResponseEntity.ok(orders);
     }
 

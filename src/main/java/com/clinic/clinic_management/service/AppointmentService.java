@@ -34,6 +34,8 @@ public class AppointmentService {
     private final AuditLogRepository auditLogRepository;
 
     @Autowired
+    private final AuthService authService;
+
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             AppointmentReminderRepository reminderRepository,
@@ -45,8 +47,10 @@ public class AppointmentService {
             WorkShiftRepository workShiftRepository,
             ClinicRoomRepository clinicRoomRepository,
             UserRepository userRepository,
-            AuditLogRepository auditLogRepository
+            AuditLogRepository auditLogRepository,
+            AuthService authService
     ) {
+        this.authService = authService;
         this.appointmentRepository = appointmentRepository;
         this.reminderRepository = reminderRepository;
         this.patientRepository = patientRepository;
@@ -748,12 +752,11 @@ public class AppointmentService {
             Optional<Patient> existing = patientRepository.findByPhone(cleanPhone);
             if (existing.isPresent()) {
                 Patient p = existing.get();
-                // Nếu hồ sơ chưa gắn userId và người đặt là tài khoản bệnh nhân (không phải nhân viên) -> tự động liên kết
-                if (p.getUserId() == null && actorUserId != null
-                        && staffRepository.findByUserId(actorUserId).isEmpty()
-                        && patientRepository.findByUserId(actorUserId).isEmpty()) {
-                    p.setUserId(actorUserId);
-                    p = patientRepository.save(p);
+                // Số điện thoại do người dùng tự nhập nên không chứng minh được đó là hồ sơ của họ:
+                // tài khoản không phải nhân viên không được tự liên kết hay đặt lịch trên hồ sơ có sẵn này
+                if (!authService.hasAnyAuthority(actorUserId, StaffAccess.ANY_STAFF)) {
+                    throw new IllegalArgumentException("Số điện thoại '" + cleanPhone + "' đã thuộc về một hồ sơ bệnh nhân khác. "
+                            + "Vui lòng dùng số khác hoặc liên hệ lễ tân để liên kết hồ sơ với tài khoản của bạn.");
                 }
                 return p;
             }

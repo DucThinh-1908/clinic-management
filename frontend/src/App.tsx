@@ -108,25 +108,10 @@ function AppContent() {
           }
           if (authenticated && keycloak.tokenParsed) {
             await keycloak.updateToken(9999).catch(() => {})
-            const parsed = keycloak.tokenParsed as any
-            const rawRoles: string[] = parsed.realm_access?.roles || []
-            const filteredRoles = rawRoles.filter(
-              (r: string) => !['offline_access', 'uma_authorization', 'default-roles-clinic-realm'].includes(r)
-            )
-            const keycloakPermissions: string[] = Array.isArray(parsed.permissions)
-              ? parsed.permissions
-              : (parsed.resource_access?.['clinic-frontend']?.roles || [])
-
+            // Máy chủ tự đọc tài khoản, vai trò và quyền từ token
             const res = await fetch('/api/auth/sync-keycloak', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                username: parsed.preferred_username || currentUser.username,
-                email: parsed.email || currentUser.email || '',
-                fullName: parsed.name || '',
-                roles: filteredRoles,
-                permissions: keycloakPermissions,
-              }),
+              headers: { Authorization: `Bearer ${keycloak.token}` },
             })
             if (res.status === 403) {
               // Tài khoản đã bị khóa trong lúc đang đăng nhập
@@ -204,7 +189,10 @@ function AppContent() {
   const handleLogout = async () => {
     if (currentUser) {
       try {
-        await fetch('/api/auth/logout?userId=' + currentUser.id, { method: 'POST' })
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: keycloak.token ? { Authorization: `Bearer ${keycloak.token}` } : undefined,
+        })
       } catch {
         // Continue logout locally
       }
@@ -502,7 +490,7 @@ function AppContent() {
             <Route
               path="/tiep-don"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -510,7 +498,7 @@ function AppContent() {
             <Route
               path="/hang-cho"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -518,7 +506,7 @@ function AppContent() {
             <Route
               path="/tiep-don-xep-hang"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -526,7 +514,7 @@ function AppContent() {
             <Route
               path="/man-hinh-goi-so"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }

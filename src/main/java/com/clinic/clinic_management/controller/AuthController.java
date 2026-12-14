@@ -48,9 +48,11 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<?> logout(@RequestParam(required = false) Long userId, HttpServletRequest servletRequest) {
-        String ipAddress = servletRequest.getRemoteAddr();
-        authService.logout(userId, ipAddress);
+    public ResponseEntity<?> logout(HttpServletRequest servletRequest) {
+        // Chỉ ghi nhật ký đăng xuất cho tài khoản đã xác thực
+        if (authService.isSignedIn()) {
+            authService.logout(authService.getVerifiedUser().getId(), servletRequest.getRemoteAddr());
+        }
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("message", "Đăng xuất thành công");
@@ -107,24 +109,13 @@ public class AuthController {
     }
 
     @PostMapping("/sync-keycloak")
-    public ResponseEntity<?> syncKeycloak(@RequestBody Map<String, Object> payload, HttpServletRequest request) {
+    public ResponseEntity<?> syncKeycloak(HttpServletRequest request) {
         try {
-            String username = (String) payload.get("username");
-            String email = (String) payload.get("email");
-            String fullName = (String) payload.get("fullName");
-            
-            @SuppressWarnings("unchecked")
-            List<String> rolesList = (List<String>) payload.get("roles");
-            Set<String> roles = rolesList != null ? new HashSet<>(rolesList) : Collections.emptySet();
-
-                        @SuppressWarnings("unchecked")
-            List<String> permissionsList = (List<String>) payload.get("permissions");
-            Set<String> permissions = permissionsList != null ? new HashSet<>(permissionsList) : Collections.emptySet();
-
-            LoginResponse response = authService.loginKeycloakUser(username, email, fullName, roles, permissions, getClientIp(request));
-            return ResponseEntity.ok(response);
+            return ResponseEntity.ok(authService.loginVerifiedKeycloakUser(getClientIp(request)));
         } catch (org.springframework.security.authentication.LockedException e) {
             return ResponseEntity.status(403).body(Map.of("success", false, "message", e.getMessage()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -137,7 +128,7 @@ public class AuthController {
             Long userId = rawUserId instanceof Number ? ((Number) rawUserId).longValue()
                     : (rawUserId != null ? Long.parseLong(rawUserId.toString()) : null);
             String displayName = (String) payload.get("displayName");
-            LoginResponse response = authService.updateDisplayName(userId, displayName, getClientIp(request));
+            LoginResponse response = authService.updateDisplayName(authService.resolveActorId(userId), displayName, getClientIp(request));
             if (!response.isSuccess()) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", response.getMessage()));
             }

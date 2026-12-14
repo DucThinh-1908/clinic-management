@@ -2,6 +2,9 @@ package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.AppointmentDtos.*;
 import com.clinic.clinic_management.service.AppointmentService;
+import com.clinic.clinic_management.service.AuthService;
+import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -16,13 +19,16 @@ import java.util.Map;
 public class AppointmentController {
 
     private final AppointmentService appointmentService;
-    private final com.clinic.clinic_management.repository.PatientRepository patientRepository;
+    private final PatientAccessService patientAccessService;
+    private final AuthService authService;
 
     @Autowired
     public AppointmentController(AppointmentService appointmentService,
-                                 com.clinic.clinic_management.repository.PatientRepository patientRepository) {
+                                 PatientAccessService patientAccessService,
+                                 AuthService authService) {
         this.appointmentService = appointmentService;
-        this.patientRepository = patientRepository;
+        this.patientAccessService = patientAccessService;
+        this.authService = authService;
     }
 
     /**
@@ -36,6 +42,8 @@ public class AppointmentController {
         try {
             DoctorSlotSummaryDto summary = appointmentService.getDoctorAvailableSlots(doctorId, date);
             return ResponseEntity.ok(summary);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -68,6 +76,8 @@ public class AppointmentController {
         try {
             List<DoctorOptionDto> list = appointmentService.getAvailableDoctors(date, departmentId);
             return ResponseEntity.ok(list);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -82,8 +92,12 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentResponse res = appointmentService.bookAppointment(req, userId);
+            Long actorId = authService.resolveActorId(userId);
+            if (req.getPatientId() != null) patientAccessService.requirePatientAccess(req.getPatientId(), StaffAccess.ANY_STAFF);
+            AppointmentResponse res = appointmentService.bookAppointment(req, actorId);
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -99,8 +113,11 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentResponse res = appointmentService.confirmAppointment(id, req, userId);
+            patientAccessService.requireStaff(StaffAccess.APPOINTMENT);
+            AppointmentResponse res = appointmentService.confirmAppointment(id, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -116,8 +133,11 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentResponse res = appointmentService.rescheduleAppointment(id, req, userId);
+            requireAppointmentAccess(id, StaffAccess.APPOINTMENT);
+            AppointmentResponse res = appointmentService.rescheduleAppointment(id, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -133,8 +153,11 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentResponse res = appointmentService.cancelAppointment(id, req, userId);
+            requireAppointmentAccess(id, StaffAccess.APPOINTMENT);
+            AppointmentResponse res = appointmentService.cancelAppointment(id, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -150,8 +173,11 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentReminderDto res = appointmentService.sendReminder(id, req, userId);
+            patientAccessService.requireStaff(StaffAccess.APPOINTMENT);
+            AppointmentReminderDto res = appointmentService.sendReminder(id, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -163,8 +189,11 @@ public class AppointmentController {
     @GetMapping("/{id}/reminders")
     public ResponseEntity<?> getAppointmentReminders(@PathVariable Long id) {
         try {
+            requireAppointmentAccess(id, StaffAccess.ANY_STAFF);
             List<AppointmentReminderDto> list = appointmentService.getRemindersByAppointmentId(id);
             return ResponseEntity.ok(list);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -176,15 +205,13 @@ public class AppointmentController {
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<?> getAppointmentsByPatientPath(@PathVariable Long patientId) {
         try {
-            Long effectivePatientId = patientId;
-            java.util.Optional<com.clinic.clinic_management.entity.Patient> pOpt = patientRepository.findByUserId(patientId);
-            if (pOpt.isPresent()) {
-                effectivePatientId = pOpt.get().getId();
-            }
+            Long effectivePatientId = patientAccessService.resolvePatientId(patientId, StaffAccess.ANY_STAFF);
             List<AppointmentResponse> list = appointmentService.getAppointments(
                     null, null, null, null, null, effectivePatientId, null
             );
             return ResponseEntity.ok(list);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -204,10 +231,15 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
+            Long actorId = authService.resolveActorId(userId);
+            // Bệnh nhân chỉ thấy lịch hẹn của chính mình
+            Long visiblePatientId = patientAccessService.isStaff(StaffAccess.ANY_STAFF) ? patientId : patientAccessService.ownPatientId();
             List<AppointmentResponse> list = appointmentService.getAppointments(
-                    date, doctorId, departmentId, status, keyword, patientId, userId
+                    date, doctorId, departmentId, status, keyword, visiblePatientId, actorId
             );
             return ResponseEntity.ok(list);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -223,6 +255,8 @@ public class AppointmentController {
         try {
             AppointmentStatsDto stats = appointmentService.getAppointmentStats(date);
             return ResponseEntity.ok(stats);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -234,8 +268,10 @@ public class AppointmentController {
     @GetMapping("/{id}")
     public ResponseEntity<?> getAppointmentById(@PathVariable Long id) {
         try {
-            AppointmentResponse res = appointmentService.getAppointmentById(id);
+            AppointmentResponse res = requireAppointmentAccess(id, StaffAccess.ANY_STAFF);
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -251,10 +287,19 @@ public class AppointmentController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            AppointmentResponse res = appointmentService.markNoShow(id, req, userId);
+            patientAccessService.requireStaff(StaffAccess.APPOINTMENT);
+            AppointmentResponse res = appointmentService.markNoShow(id, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
+    }
+
+    private AppointmentResponse requireAppointmentAccess(Long appointmentId, String... staffAuthorities) {
+        AppointmentResponse appointment = appointmentService.getAppointmentById(appointmentId);
+        patientAccessService.requirePatientAccess(appointment.getPatientId(), staffAuthorities);
+        return appointment;
     }
 }

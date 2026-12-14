@@ -1,6 +1,7 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.PatientDtos.*;
+import com.clinic.clinic_management.service.AuthService;
 import com.clinic.clinic_management.service.PatientManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,15 +21,8 @@ public class PatientController {
     @Autowired
     private PatientManagementService patientManagementService;
 
-    private Long resolveRequesterId(Long requesterIdParam, String requesterIdHeader) {
-        if (requesterIdParam != null) return requesterIdParam;
-        if (requesterIdHeader != null && !requesterIdHeader.trim().isEmpty()) {
-            try {
-                return Long.parseLong(requesterIdHeader.trim());
-            } catch (NumberFormatException ignored) {}
-        }
-        return null;
-    }
+    @Autowired
+    private AuthService authService;
 
     /**
      * UC-BN01: Đăng ký hồ sơ bệnh nhân mới
@@ -37,10 +31,9 @@ public class PatientController {
     public ResponseEntity<?> createPatient(
             @RequestBody CreatePatientRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto created = patientManagementService.createPatient(request, actorId, ipAddress);
             return ResponseEntity.status(HttpStatus.CREATED).body(created);
@@ -60,10 +53,9 @@ public class PatientController {
     public ResponseEntity<?> searchPatients(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false, defaultValue = "false") Boolean activeOnly,
-            @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader) {
+            @RequestParam(required = false) Long requesterId) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             List<PatientDetailDto> results = patientManagementService.searchPatients(keyword, activeOnly, actorId);
             return ResponseEntity.ok(results);
         } catch (SecurityException e) {
@@ -79,10 +71,9 @@ public class PatientController {
     @GetMapping("/{id}")
     public ResponseEntity<?> getPatientById(
             @PathVariable Long id,
-            @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader) {
+            @RequestParam(required = false) Long requesterId) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             PatientDetailDto detail = patientManagementService.getPatientById(id, actorId);
             return ResponseEntity.ok(detail);
         } catch (SecurityException e) {
@@ -99,10 +90,9 @@ public class PatientController {
      */
     @GetMapping("/profile/me")
     public ResponseEntity<?> getMyProfile(
-            @RequestParam(required = false) Long userId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader) {
+            @RequestParam(required = false) Long userId) {
         try {
-            Long actorId = resolveRequesterId(userId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(userId);
             if (actorId == null) {
                 return errorResponse(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để xem hồ sơ cá nhân.");
             }
@@ -114,6 +104,8 @@ public class PatientController {
                 return ResponseEntity.ok(res);
             }
             return ResponseEntity.ok(myProfile.get());
+        } catch (SecurityException e) {
+            return errorResponse(HttpStatus.FORBIDDEN, e.getMessage());
         } catch (Exception e) {
             return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Lỗi truy vấn hồ sơ: " + e.getMessage());
         }
@@ -126,10 +118,9 @@ public class PatientController {
     public ResponseEntity<?> saveMyProfile(
             @RequestBody UpdatePatientRequest request,
             @RequestParam(required = false) Long userId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(userId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(userId);
             if (actorId == null) {
                 return errorResponse(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để cập nhật hồ sơ cá nhân.");
             }
@@ -153,10 +144,9 @@ public class PatientController {
             @PathVariable Long id,
             @RequestBody UpdatePatientRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto updated = patientManagementService.updatePatient(id, request, actorId, ipAddress);
             return ResponseEntity.ok(updated);
@@ -177,10 +167,9 @@ public class PatientController {
             @PathVariable Long id,
             @RequestBody UpdateMedicalHistoryRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto updated = patientManagementService.updateMedicalHistory(id, request, actorId, ipAddress);
             return ResponseEntity.ok(updated);
@@ -201,10 +190,9 @@ public class PatientController {
             @PathVariable Long id,
             @RequestBody UpdateInsuranceRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto updated = patientManagementService.updateInsurance(id, request, actorId, ipAddress);
             return ResponseEntity.ok(updated);
@@ -224,10 +212,9 @@ public class PatientController {
     public ResponseEntity<?> getMedicalRecords(
             @PathVariable Long id,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest != null ? servletRequest.getRemoteAddr() : "127.0.0.1";
             List<MedicalRecordSummaryDto> records = patientManagementService.getPatientMedicalRecords(id, actorId, ipAddress);
             return ResponseEntity.ok(records);
@@ -247,10 +234,9 @@ public class PatientController {
     public ResponseEntity<?> mergePatients(
             @RequestBody MergePatientRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto merged = patientManagementService.mergePatients(request, actorId, ipAddress);
             return ResponseEntity.ok(merged);
@@ -271,10 +257,9 @@ public class PatientController {
             @PathVariable Long id,
             @RequestBody ToggleActiveRequest request,
             @RequestParam(required = false) Long requesterId,
-            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader,
             HttpServletRequest servletRequest) {
         try {
-            Long actorId = resolveRequesterId(requesterId, requesterIdHeader);
+            Long actorId = authService.resolveActorId(requesterId);
             String ipAddress = servletRequest.getRemoteAddr();
             PatientDetailDto updated = patientManagementService.togglePatientActive(id, request, actorId, ipAddress);
             return ResponseEntity.ok(updated);

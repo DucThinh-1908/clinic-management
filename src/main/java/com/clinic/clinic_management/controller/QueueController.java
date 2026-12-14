@@ -1,6 +1,7 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.QueueDtos.*;
+import com.clinic.clinic_management.service.AuthService;
 import com.clinic.clinic_management.service.QueueService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +18,10 @@ public class QueueController {
 
     private final QueueService queueService;
 
-    public QueueController(QueueService queueService) {
+    private final AuthService authService;
+
+    public QueueController(QueueService queueService, AuthService authService) {
+        this.authService = authService;
         this.queueService = queueService;
     }
 
@@ -30,7 +34,7 @@ public class QueueController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            QueueTicketResponse res = queueService.checkInAppointment(req, userId);
+            QueueTicketResponse res = queueService.checkInAppointment(req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -48,7 +52,7 @@ public class QueueController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            QueueTicketResponse res = queueService.receptionWalkIn(req, userId);
+            QueueTicketResponse res = queueService.receptionWalkIn(req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -109,7 +113,7 @@ public class QueueController {
             @RequestParam(required = false) Long doctorId
     ) {
         try {
-            Long staffUserId = userId != null ? userId : doctorId;
+            Long staffUserId = authService.resolveActorId(userId != null ? userId : doctorId);
             QueueTicketResponse res = queueService.callNextPatient(null, ticketId, staffUserId);
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
@@ -129,7 +133,7 @@ public class QueueController {
             @RequestParam(required = false) Long doctorId
     ) {
         try {
-            Long staffUserId = userId != null ? userId : doctorId;
+            Long staffUserId = authService.resolveActorId(userId != null ? userId : doctorId);
             QueueTicketResponse res = queueService.callNextPatient(roomId, null, staffUserId);
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
@@ -149,7 +153,7 @@ public class QueueController {
             @RequestParam(required = false) Long doctorId
     ) {
         try {
-            Long staffUserId = userId != null ? userId : doctorId;
+            Long staffUserId = authService.resolveActorId(userId != null ? userId : doctorId);
             QueueTicketResponse res = queueService.startServing(ticketId, staffUserId);
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
@@ -169,7 +173,7 @@ public class QueueController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            QueueTicketResponse res = queueService.skipPatient(ticketId, req, userId);
+            QueueTicketResponse res = queueService.skipPatient(ticketId, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -187,7 +191,7 @@ public class QueueController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            QueueTicketResponse res = queueService.completeServing(ticketId, userId);
+            QueueTicketResponse res = queueService.completeServing(ticketId, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -206,7 +210,7 @@ public class QueueController {
             @RequestParam(required = false) Long userId
     ) {
         try {
-            QueueTicketResponse res = queueService.transferPatient(ticketId, req, userId);
+            QueueTicketResponse res = queueService.transferPatient(ticketId, req, authService.resolveActorId(userId));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));

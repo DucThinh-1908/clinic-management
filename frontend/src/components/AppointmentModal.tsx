@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { AuthUser, DoctorOptionItem, DoctorSlotItem } from '../types'
+import { formatDateVi, getClinicNow, isDayOver, isSlotBookable, isSlotPast, nextDay, PAST_SLOT_BACKGROUND, useClinicNow } from '../utils/clinicTime'
+import { fetchBookingDepartments, matchDepartment, noDoctorMessage, type BookingDepartment } from '../utils/bookingDepartments'
 
 interface AppointmentModalProps {
   isOpen: boolean
@@ -19,13 +21,16 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const [phone, setPhone] = useState(currentUser?.phone || '')
   const [email, setEmail] = useState(currentUser?.email || '')
   const specialty = initialSpecialty
-  const [date, setDate] = useState(() => {
-    const today = new Date()
-    return today.toISOString().split('T')[0]
-  })
+  const now = useClinicNow()
+  const [date, setDate] = useState(() => getClinicNow().date)
+  const [dateNotice, setDateNotice] = useState('')
+  const [departments, setDepartments] = useState<BookingDepartment[]>([])
+  // '' = tất cả các khoa, 'missing' = chuyên khoa được chọn từ trang chủ nhưng phòng khám chưa có
+  const [departmentChoice, setDepartmentChoice] = useState('')
   const [doctors, setDoctors] = useState<DoctorOptionItem[]>([])
   const [selectedDoctorId, setSelectedDoctorId] = useState<number | ''>('')
   const [slots, setSlots] = useState<DoctorSlotItem[]>([])
+  const [slotsDate, setSlotsDate] = useState('') // Ngày mà danh sách slots đang thuộc về
   const [selectedTime, setSelectedTime] = useState('')
   const [symptomsSummary, setSymptomsSummary] = useState('')
   const [loadingDoctors, setLoadingDoctors] = useState(false)
@@ -47,6 +52,46 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     }
   }, [currentUser, isOpen])
 
+  // Sang ngày mới khi modal đang mở thì không giữ ngày cũ đã qua
+  useEffect(() => {
+    if (isOpen) setDate(prev => (prev < now.date ? now.date : prev))
+  }, [isOpen, now.date])
+
+  // Tải danh sách khoa và chọn sẵn khoa theo chuyên khoa / gói khám người dùng đã bấm
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    setDepartmentChoice('')
+    setDate(getClinicNow().date)
+    setDateNotice('')
+    fetchBookingDepartments()
+      .then(data => {
+        if (cancelled) return
+        setDepartments(data)
+        const match = matchDepartment(specialty, data)
+        setDepartmentChoice(match === 'any' ? '' : match ? String(match.departmentId) : 'missing')
+      })
+      .catch(err => console.error('Lỗi tải danh sách khoa khám:', err))
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, specialty])
+
+  const selectedDepartment = departments.find(d => String(d.departmentId) === departmentChoice)
+  const unavailableDepartment =
+    departmentChoice === 'missing' ? specialty : selectedDepartment && !selectedDepartment.hasDoctor ? selectedDepartment.name : ''
+  const visibleDoctors = useMemo(
+    () => (departmentChoice === '' ? doctors : doctors.filter(d => String(d.departmentId) === departmentChoice)),
+    [doctors, departmentChoice]
+  )
+
+  // Chọn sẵn bác sĩ đầu tiên nếu bác sĩ hiện tại không thuộc khoa đang chọn
+  useEffect(() => {
+    setSelectedDoctorId(prev =>
+      visibleDoctors.some(d => d.doctorId === prev) ? prev : visibleDoctors[0]?.doctorId ?? ''
+    )
+  }, [visibleDoctors])
+
   // Tải danh sách bác sĩ
   useEffect(() => {
     if (!isOpen) return
@@ -57,9 +102,6 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
         if (res.ok) {
           const data: DoctorOptionItem[] = await res.json()
           setDoctors(data)
-          if (data.length > 0 && selectedDoctorId === '') {
-            setSelectedDoctorId(data[0].doctorId)
-          }
         }
       } catch (err) {
         console.error('Lỗi tải danh sách bác sĩ:', err)
@@ -74,34 +116,57 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   useEffect(() => {
     if (!isOpen || !selectedDoctorId || !date) {
       setSlots([])
+      setLoadingSlots(false)
       return
     }
+    let cancelled = false
     const fetchSlots = async () => {
       setLoadingSlots(true)
       try {
         const res = await fetch(`/api/appointments/slots?doctorId=${selectedDoctorId}&date=${date}`)
         if (res.ok) {
           const data = await res.json()
+          if (cancelled) return
           setSlots(data.slots || [])
-          // Tự động chọn slot đầu tiên còn trống nếu slot hiện tại không hợp lệ
-          const firstAvailable = (data.slots || []).find((s: DoctorSlotItem) => Boolean(s.isAvailable ?? s.available))
-          if (firstAvailable) {
-            setSelectedTime(firstAvailable.startTime.slice(0, 5))
-          } else {
-            setSelectedTime('')
-          }
-        } else {
+          setSlotsDate(date)
+        } else if (!cancelled) {
           setSlots([])
         }
       } catch (err) {
         console.error('Lỗi tải khung giờ trống:', err)
-        setSlots([])
+        if (!cancelled) setSlots([])
       } finally {
-        setLoadingSlots(false)
+        if (!cancelled) setLoadingSlots(false)
       }
     }
     fetchSlots()
+    return () => {
+      cancelled = true
+    }
   }, [isOpen, selectedDoctorId, date])
+
+  // Ngày đã tự chuyển vì bác sĩ trước hết giờ: đổi khoa / bác sĩ thì xét lại từ hôm nay
+  const resetAutoDate = () => {
+    if (!dateNotice) return
+    setDate(now.date)
+    setDateNotice('')
+  }
+
+  // Đã quá khung giờ cuối cùng của hôm nay -> chuyển sang ngày tiếp theo
+  useEffect(() => {
+    if (!isOpen || slotsDate !== date || !isDayOver(slots, date, now)) return
+    const next = nextDay(date)
+    setDate(next)
+    setDateNotice(`Đã hết khung giờ khám hôm nay, ngày khám được chuyển sang ${formatDateVi(next)}.`)
+  }, [isOpen, slots, slotsDate, date, now])
+
+  // Tự động chọn slot đầu tiên còn trống nếu slot hiện tại không hợp lệ (đã kín hoặc đã qua giờ)
+  useEffect(() => {
+    const bookable = slotsDate === date ? slots.filter(s => isSlotBookable(s, date, now)) : []
+    setSelectedTime(prev =>
+      bookable.some(s => s.startTime.slice(0, 5) === prev) ? prev : bookable[0]?.startTime.slice(0, 5) ?? ''
+    )
+  }, [slots, slotsDate, date, now])
 
   if (!isOpen) return null
 
@@ -155,6 +220,11 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMessage('')
+
+    if (unavailableDepartment) {
+      setErrorMessage(noDoctorMessage(unavailableDepartment))
+      return
+    }
 
     if (!selectedTime) {
       setErrorMessage('Vui lòng chọn khung giờ khám còn trống.')
@@ -304,17 +374,49 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                 </div>
               </div>
 
+              <div className="field">
+                <label htmlFor="modal_department">Khoa khám *</label>
+                <select
+                  id="modal_department"
+                  value={departmentChoice}
+                  onChange={(e) => {
+                    setDepartmentChoice(e.target.value)
+                    resetAutoDate()
+                    setErrorMessage('')
+                  }}
+                >
+                  <option value="">Tất cả các khoa</option>
+                  {departmentChoice === 'missing' && <option value="missing">{specialty} (chưa có bác sĩ)</option>}
+                  {departments.map((d) => (
+                    <option key={d.departmentId} value={d.departmentId}>
+                      {d.name}{d.hasDoctor ? '' : ' (chưa có bác sĩ)'}
+                    </option>
+                  ))}
+                </select>
+                {unavailableDepartment && (
+                  <div role="alert" style={{ marginTop: '8px', padding: '10px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', color: '#92400e', fontSize: '13.5px' }}>
+                    {noDoctorMessage(unavailableDepartment)}
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div className="field">
                   <label htmlFor="modal_date">Ngày mong muốn khám *</label>
                   <input
                     id="modal_date"
                     type="date"
-                    min={new Date().toISOString().split('T')[0]}
+                    min={now.date}
                     required
                     value={date}
-                    onChange={(e) => setDate(e.target.value)}
+                    onChange={(e) => {
+                      setDate(e.target.value)
+                      setDateNotice('')
+                    }}
                   />
+                  {dateNotice && (
+                    <small role="status" style={{ display: 'block', marginTop: '4px', color: '#b45309' }}>{dateNotice}</small>
+                  )}
                 </div>
 
                 <div className="field">
@@ -322,11 +424,15 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                   <select
                     id="modal_doctor"
                     required
+                    disabled={Boolean(unavailableDepartment)}
                     value={selectedDoctorId}
-                    onChange={(e) => setSelectedDoctorId(e.target.value ? Number(e.target.value) : '')}
+                    onChange={(e) => {
+                      setSelectedDoctorId(e.target.value ? Number(e.target.value) : '')
+                      resetAutoDate()
+                    }}
                   >
                     <option value="">{loadingDoctors ? 'Đang tải danh sách bác sĩ...' : '-- Chọn bác sĩ --'}</option>
-                    {doctors.map((d) => (
+                    {visibleDoctors.map((d) => (
                       <option key={d.doctorId} value={d.doctorId}>
                         {d.doctorName} ({d.specialty} - {d.departmentName})
                       </option>
@@ -344,14 +450,17 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
 
                 {slots.length === 0 && !loadingSlots ? (
                   <p style={{ margin: '6px 0', fontSize: '13px', color: '#64748b' }}>
-                    Không có khung giờ trống trong ngày đã chọn. Vui lòng đổi ngày hoặc chọn bác sĩ khác.
+                    {unavailableDepartment
+                      ? 'Khoa này chưa có bác sĩ nên không có khung giờ khám.'
+                      : 'Không có khung giờ trống trong ngày đã chọn. Vui lòng đổi ngày hoặc chọn bác sĩ khác.'}
                   </p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(95px, 1fr))', gap: '8px', marginTop: '6px' }}>
                     {slots.map((slot) => {
                       const timeLabel = slot.startTime.slice(0, 5)
                       const isSelected = selectedTime === timeLabel
-                      const isAvail = Boolean(slot.isAvailable ?? slot.available)
+                      const isPast = isSlotPast(slotsDate, slot.startTime, now)
+                      const isAvail = isSlotBookable(slot, slotsDate, now)
 
                       return (
                         <button
@@ -367,6 +476,8 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                               ? 'var(--primary)'
                               : isAvail
                               ? '#ffffff'
+                              : isPast
+                              ? PAST_SLOT_BACKGROUND
                               : '#f1f5f9',
                             color: isSelected ? '#ffffff' : isAvail ? 'var(--ink)' : '#94a3b8',
                             fontSize: '13px',
@@ -375,11 +486,11 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                             textAlign: 'center',
                             transition: 'all 0.15s ease',
                           }}
-                          title={isAvail ? `Khung giờ trống (${slot.shiftName})` : 'Đã có lịch hẹn'}
+                          title={isAvail ? `Khung giờ trống (${slot.shiftName})` : isPast ? 'Khung giờ đã qua' : 'Đã có lịch hẹn'}
                         >
                           {timeLabel}
                           {!isAvail && (
-                            <span style={{ display: 'block', fontSize: '10px', color: '#ef4444' }}>Đã kín</span>
+                            <span style={{ display: 'block', fontSize: '10px', color: isPast ? '#64748b' : '#ef4444' }}>{isPast ? 'Đã qua' : 'Đã kín'}</span>
                           )}
                         </button>
                       )
@@ -402,7 +513,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || !selectedTime}
+                disabled={submitting || !selectedTime || Boolean(unavailableDepartment)}
                 style={{ width: '100%', marginTop: '6px' }}
               >
                 {submitting ? 'Đang gửi thông tin...' : 'Xác nhận đặt lịch hẹn ngay'}

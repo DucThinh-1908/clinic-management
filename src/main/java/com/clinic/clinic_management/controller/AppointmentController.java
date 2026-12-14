@@ -42,6 +42,22 @@ public class AppointmentController {
     }
 
     /**
+     * Các khoa khám có thể đặt lịch, kèm thông tin khoa đã có bác sĩ hay chưa
+     */
+    @GetMapping("/departments")
+    public ResponseEntity<?> getBookingDepartments() {
+        return ResponseEntity.ok(appointmentService.getBookingDepartments());
+    }
+
+    /**
+     * Giờ bắt đầu của khung giờ khám cuối cùng trong ngày
+     */
+    @GetMapping("/last-slot")
+    public ResponseEntity<?> getLastSlot() {
+        return ResponseEntity.ok(Map.of("lastSlotStart", appointmentService.getLastSlotStart()));
+    }
+
+    /**
      * Danh sách bác sĩ có thể đặt lịch theo ngày và chuyên khoa
      */
     @GetMapping("/doctors")

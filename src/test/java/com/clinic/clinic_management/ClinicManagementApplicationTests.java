@@ -735,6 +735,38 @@ class ClinicManagementApplicationTests {
 		assertFalse(doctors.isEmpty());
 	}
 
+	// UC-LH02: Khong cho dat khung gio da qua trong ngay
+	@Test
+	@Order(26)
+	void testUcLh02RejectPastSlotToday() {
+		com.clinic.clinic_management.dto.AppointmentDtos.CreateAppointmentRequest req = new com.clinic.clinic_management.dto.AppointmentDtos.CreateAppointmentRequest();
+		req.setDoctorId(2L);
+		req.setPatientId(1L);
+		req.setAppointmentDate(java.time.LocalDate.now());
+		req.setAppointmentTime(java.time.LocalTime.MIDNIGHT);
+
+		var ex = assertThrows(IllegalArgumentException.class, () -> appointmentService.bookAppointment(req, 1L));
+		assertTrue(ex.getMessage().contains("đã qua"));
+	}
+
+	// UC-LH02: Khong cho dat lich vao khoa chua co bac si
+	@Test
+	@Order(26)
+	void testUcLh02RejectDepartmentWithoutDoctor() {
+		var departments = appointmentService.getBookingDepartments();
+		assertTrue(departments.stream().anyMatch(d -> d.hasDoctor()));
+		assertTrue(departments.stream().noneMatch(d -> "K_DUOC".equals(d.code()) || "K_THUNGAN".equals(d.code())));
+
+		com.clinic.clinic_management.dto.AppointmentDtos.CreateAppointmentRequest req = new com.clinic.clinic_management.dto.AppointmentDtos.CreateAppointmentRequest();
+		req.setPatientId(1L);
+		req.setDepartmentId(-1L); // Khoa khong co bac si nao
+		req.setAppointmentDate(java.time.LocalDate.now().plusDays(3));
+		req.setAppointmentTime(java.time.LocalTime.of(8, 0));
+
+		var ex = assertThrows(IllegalArgumentException.class, () -> appointmentService.bookAppointment(req, 1L));
+		assertTrue(ex.getMessage().contains("chưa có bác sĩ"));
+	}
+
 	// UC-LH02: Dat lich hen (Benh nhan, Le tan)
 	@Test
 	@Order(26)
@@ -953,7 +985,7 @@ class ClinicManagementApplicationTests {
 		appReq.setDoctorId(2L);
 		appReq.setPatientId(1L);
 		appReq.setAppointmentDate(today);
-		appReq.setAppointmentTime(java.time.LocalTime.of(8, 30));
+		appReq.setAppointmentTime(java.time.LocalTime.of(23, 59)); // Khong dat duoc khung gio da qua trong ngay
 		appReq.setSymptomsSummary("Kham suc khoe dinh ky");
 
 		var booked = appointmentService.bookAppointment(appReq, 1L);
@@ -1884,5 +1916,31 @@ class ClinicManagementApplicationTests {
 		assertNotNull(diseaseCsv);
 		assertTrue(diseaseCsv.length > 0);
 	}
-}
 
+	// Tai khoan bi xoa tren Keycloak thi bi khoa, co lai thi duoc mo khoa (rollback, khong ghi vao DB)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testLockAccountsDeletedFromKeycloak() {
+		var synced = authService.syncKeycloakUser("kc_deleted_test", "kc_deleted_test@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
+		Long keycloakUserId = synced.getUser().getId();
+		Long localOnlyId = userRepository.save(new com.clinic.clinic_management.entity.User("local_only_test", "x", null, null)).getId();
+
+		Set<Long> present = new java.util.HashSet<>();
+		userRepository.findAll().forEach(u -> present.add(u.getId()));
+		assertEquals(0, accountManagementService.lockAccountsDeletedFromKeycloak(present));
+
+		present.remove(keycloakUserId);
+		present.remove(localOnlyId);
+		assertEquals(1, accountManagementService.lockAccountsDeletedFromKeycloak(present));
+		assertFalse(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
+		assertTrue(userRepository.findById(localOnlyId).orElseThrow().getIsActive(), "Tai khoan noi bo khong bi khoa");
+
+		authService.syncKeycloakUser("kc_deleted_test", "kc_deleted_test@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
+		assertTrue(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
+
+		// Quan tri vien khoa thi dong bo Keycloak khong duoc tu mo khoa
+		accountManagementService.toggleAccountStatus(keycloakUserId, false, "test", 1L, "127.0.0.1");
+		authService.syncKeycloakUser("kc_deleted_test", "kc_deleted_test@example.com", "Test", Set.of("patient"), null, "127.0.0.1");
+		assertFalse(userRepository.findById(keycloakUserId).orElseThrow().getIsActive());
+	}
+}

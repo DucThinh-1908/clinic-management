@@ -7,6 +7,7 @@ import type {
   DoctorSlotItem,
   AppointmentReminderItem,
 } from '../types'
+import { formatDateVi, getClinicNow, isDayOver, isSlotBookable, isSlotPast, nextDay, PAST_SLOT_BACKGROUND, useClinicNow } from '../utils/clinicTime'
 
 interface AppointmentManagementPageProps {
   currentUser: AuthUser | null
@@ -36,7 +37,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
   const [activeTab, setActiveTab] = useState<'daily' | 'book' | 'slots' | 'my'>('daily')
 
   // Bộ lọc danh sách (UC-LH07)
-  const [filterDate, setFilterDate] = useState(() => new Date().toISOString().split('T')[0])
+  const [filterDate, setFilterDate] = useState(() => getClinicNow().date)
   const [filterDoctorId, setFilterDoctorId] = useState<number | ''>('')
   const [filterDepartmentId, setFilterDepartmentId] = useState<number | ''>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
@@ -128,19 +129,22 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
     gender: 'MALE',
     dateOfBirth: '1990-01-01',
     doctorId: '' as number | '',
-    date: new Date().toISOString().split('T')[0],
+    date: getClinicNow().date,
     time: '',
     symptomsSummary: '',
     channel: 'DIRECT_WALKIN' as 'DIRECT_WALKIN' | 'CALL_CENTER',
     notes: '',
   })
+  const now = useClinicNow()
   const [bookFormSlots, setBookFormSlots] = useState<DoctorSlotItem[]>([])
+  const [bookSlotsDate, setBookSlotsDate] = useState('') // Ngày mà bookFormSlots đang thuộc về
+  const [bookDateNotice, setBookDateNotice] = useState('')
   const [loadingBookSlots, setLoadingBookSlots] = useState(false)
   const [submittingBook, setSubmittingBook] = useState(false)
 
   // Khung giờ tra cứu riêng (UC-LH01)
   const [lookupDoctorId, setLookupDoctorId] = useState<number | ''>('')
-  const [lookupDate, setLookupDate] = useState(() => new Date().toISOString().split('T')[0])
+  const [lookupDate, setLookupDate] = useState(() => getClinicNow().date)
   const [lookupSlots, setLookupSlots] = useState<DoctorSlotItem[]>([])
   const [loadingLookupSlots, setLoadingLookupSlots] = useState(false)
 
@@ -206,26 +210,50 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
   useEffect(() => {
     if (!bookForm.doctorId || !bookForm.date) {
       setBookFormSlots([])
+      setLoadingBookSlots(false)
       return
     }
+    let cancelled = false
     const fetchSlots = async () => {
       setLoadingBookSlots(true)
       try {
         const res = await fetch(`/api/appointments/slots?doctorId=${bookForm.doctorId}&date=${bookForm.date}`)
         if (res.ok) {
           const data = await res.json()
+          if (cancelled) return
           setBookFormSlots(data.slots || [])
-        } else {
+          setBookSlotsDate(bookForm.date)
+        } else if (!cancelled) {
           setBookFormSlots([])
         }
       } catch (err) {
-        setBookFormSlots([])
+        if (!cancelled) setBookFormSlots([])
       } finally {
-        setLoadingBookSlots(false)
+        if (!cancelled) setLoadingBookSlots(false)
       }
     }
     fetchSlots()
+    return () => {
+      cancelled = true
+    }
   }, [bookForm.doctorId, bookForm.date])
+
+  // Đã quá khung giờ cuối cùng của hôm nay -> chuyển sang ngày tiếp theo
+  useEffect(() => {
+    if (bookSlotsDate !== bookForm.date || !isDayOver(bookFormSlots, bookForm.date, now)) return
+    const next = nextDay(bookForm.date)
+    setBookForm(prev => ({ ...prev, date: next, time: '' }))
+    setBookDateNotice(`Đã hết khung giờ khám hôm nay, ngày khám được chuyển sang ${formatDateVi(next)}.`)
+  }, [bookFormSlots, bookSlotsDate, bookForm.date, now])
+
+  // Bỏ chọn khung giờ nếu nó đã qua hoặc đã kín
+  useEffect(() => {
+    if (!bookForm.time || bookSlotsDate !== bookForm.date) return
+    const stillBookable = bookFormSlots.some(
+      s => s.startTime.slice(0, 5) === bookForm.time && isSlotBookable(s, bookForm.date, now)
+    )
+    if (!stillBookable) setBookForm(prev => ({ ...prev, time: '' }))
+  }, [bookFormSlots, bookSlotsDate, bookForm.date, bookForm.time, now])
 
   // UC-LH01: Tải khung giờ tra cứu riêng
   useEffect(() => {
@@ -533,7 +561,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
           gender: 'MALE',
           dateOfBirth: '1990-01-01',
           doctorId: doctors.length > 0 ? doctors[0].doctorId : '',
-          date: new Date().toISOString().split('T')[0],
+          date: getClinicNow().date,
           time: '',
           symptomsSummary: '',
           channel: 'DIRECT_WALKIN',
@@ -1078,7 +1106,15 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                   <select
                     required
                     value={bookForm.doctorId}
-                    onChange={(e) => setBookForm({ ...bookForm, doctorId: e.target.value ? Number(e.target.value) : '' })}
+                    onChange={(e) => {
+                      setBookForm({
+                        ...bookForm,
+                        doctorId: e.target.value ? Number(e.target.value) : '',
+                        // Ngày đã tự chuyển vì bác sĩ trước hết giờ thì xét lại từ hôm nay
+                        date: bookDateNotice ? now.date : bookForm.date,
+                      })
+                      setBookDateNotice('')
+                    }}
                   >
                     <option value="">-- Chọn bác sĩ --</option>
                     {doctors.map(d => (
@@ -1094,10 +1130,16 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                   <input
                     type="date"
                     required
-                    min={new Date().toISOString().split('T')[0]}
+                    min={now.date}
                     value={bookForm.date}
-                    onChange={(e) => setBookForm({ ...bookForm, date: e.target.value })}
+                    onChange={(e) => {
+                      setBookForm({ ...bookForm, date: e.target.value })
+                      setBookDateNotice('')
+                    }}
                   />
+                  {bookDateNotice && (
+                    <small role="status" style={{ display: 'block', marginTop: '4px', color: '#b45309' }}>{bookDateNotice}</small>
+                  )}
                 </div>
               </div>
 
@@ -1117,7 +1159,8 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                     {bookFormSlots.map((slot) => {
                       const timeLabel = slot.startTime.slice(0, 5)
                       const isSelected = bookForm.time === timeLabel
-                      const isAvail = Boolean(slot.isAvailable ?? slot.available)
+                      const isPast = isSlotPast(bookSlotsDate, slot.startTime, now)
+                      const isAvail = isSlotBookable(slot, bookSlotsDate, now)
 
                       return (
                         <button
@@ -1129,7 +1172,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                             padding: '9px 6px',
                             borderRadius: '8px',
                             border: isSelected ? '2px solid var(--primary)' : '1px solid #cbd5e1',
-                            background: isSelected ? 'var(--primary)' : isAvail ? '#ffffff' : '#f1f5f9',
+                            background: isSelected ? 'var(--primary)' : isAvail ? '#ffffff' : isPast ? PAST_SLOT_BACKGROUND : '#f1f5f9',
                             color: isSelected ? '#ffffff' : isAvail ? 'var(--ink)' : '#94a3b8',
                             fontSize: '13px',
                             fontWeight: isSelected ? 700 : 500,
@@ -1139,7 +1182,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                         >
                           {timeLabel}
                           {!isAvail && (
-                            <span style={{ display: 'block', fontSize: '10px', color: '#ef4444' }}>Đã kín</span>
+                            <span style={{ display: 'block', fontSize: '10px', color: isPast ? '#64748b' : '#ef4444' }}>{isPast ? 'Đã qua' : 'Đã kín'}</span>
                           )}
                         </button>
                       )
@@ -1224,7 +1267,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
               <button
                 type="button"
                 className="btn btn-outline"
-                onClick={() => setLookupDate(new Date().toISOString().split('T')[0])}
+                onClick={() => setLookupDate(getClinicNow().date)}
                 style={{ padding: '8px 14px', fontSize: '13.5px' }}
               >
                 Hôm nay
@@ -1248,30 +1291,36 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                     <span style={{ width: '14px', height: '14px', borderRadius: '4px', background: '#fee2e2', border: '1px solid #fca5a5' }} />
                     <span>Đã kín lịch</span>
                   </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ width: '14px', height: '14px', borderRadius: '4px', background: PAST_SLOT_BACKGROUND, border: '1px solid #cbd5e1' }} />
+                    <span>Đã qua giờ</span>
+                  </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '10px' }}>
                   {lookupSlots.map((slot) => {
                     const isAvail = Boolean(slot.isAvailable ?? slot.available)
+                    // Khung giờ đã có lịch hẹn vẫn hiển thị là đã đặt, kể cả khi đã qua
+                    const isExpired = isAvail && isSlotPast(lookupDate, slot.startTime, now)
                     return (
                       <div
                         key={slot.startTime}
                         style={{
                           padding: '12px 10px',
                           borderRadius: '8px',
-                          background: isAvail ? '#f0fdf4' : '#fef2f2',
-                          border: `1px solid ${isAvail ? '#bbf7d0' : '#fecaca'}`,
+                          background: isExpired ? PAST_SLOT_BACKGROUND : isAvail ? '#f0fdf4' : '#fef2f2',
+                          border: `1px solid ${isExpired ? '#cbd5e1' : isAvail ? '#bbf7d0' : '#fecaca'}`,
                           textAlign: 'center',
                         }}
                       >
-                        <div style={{ fontSize: '15px', fontWeight: 700, color: isAvail ? '#166534' : '#991b1b' }}>
+                        <div style={{ fontSize: '15px', fontWeight: 700, color: isExpired ? '#94a3b8' : isAvail ? '#166534' : '#991b1b' }}>
                           {slot.startTime.slice(0, 5)} - {slot.endTime.slice(0, 5)}
                         </div>
                         <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px' }}>
                           {slot.shiftName}
                         </div>
-                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: isAvail ? '#15803d' : '#dc2626', marginTop: '4px' }}>
-                          {isAvail ? 'Còn trống' : 'Đã có lịch hẹn'}
+                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: isExpired ? '#64748b' : isAvail ? '#15803d' : '#dc2626', marginTop: '4px' }}>
+                          {isExpired ? 'Đã qua giờ' : isAvail ? 'Còn trống' : 'Đã có lịch hẹn'}
                         </div>
                       </div>
                     )
@@ -1308,7 +1357,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                   <input
                     type="date"
                     required
-                    min={new Date().toISOString().split('T')[0]}
+                    min={now.date}
                     value={rescheduleModal.newDate}
                     onChange={(e) => {
                       const newD = e.target.value
@@ -1353,7 +1402,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                     {rescheduleModal.availableSlots.map(slot => {
                       const t = slot.startTime.slice(0, 5)
                       const isSel = rescheduleModal.newTime === t
-                      const isAvail = Boolean(slot.isAvailable ?? slot.available)
+                      const isAvail = isSlotBookable(slot, rescheduleModal.newDate, now)
                       return (
                         <button
                           key={slot.startTime}
@@ -1364,7 +1413,7 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                             padding: '6px 4px',
                             borderRadius: '6px',
                             border: isSel ? '2px solid var(--primary)' : '1px solid #cbd5e1',
-                            background: isSel ? 'var(--primary)' : isAvail ? '#ffffff' : '#f1f5f9',
+                            background: isSel ? 'var(--primary)' : isAvail ? '#ffffff' : isSlotPast(rescheduleModal.newDate, slot.startTime, now) ? PAST_SLOT_BACKGROUND : '#f1f5f9',
                             color: isSel ? '#ffffff' : isAvail ? 'var(--ink)' : '#94a3b8',
                             fontSize: '12.5px',
                             fontWeight: isSel ? 700 : 500,

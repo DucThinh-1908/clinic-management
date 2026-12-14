@@ -18,6 +18,9 @@ import java.util.stream.Collectors;
 @Service
 public class AppointmentService {
 
+    // Bộ phận không khám bệnh nên không hiển thị khi đặt lịch
+    private static final Set<String> NON_CLINICAL_DEPARTMENT_CODES = Set.of("K_DUOC", "K_THUNGAN");
+
     private final AppointmentRepository appointmentRepository;
     private final AppointmentReminderRepository reminderRepository;
     private final PatientRepository patientRepository;
@@ -132,15 +135,7 @@ public class AppointmentService {
         } else {
             // Trường hợp bác sĩ chưa có lịch phân ca cụ thể trong bảng staff_schedules,
             // sinh các khung giờ hành chính chuẩn để hỗ trợ đặt hẹn
-            List<WorkShift> defaultShifts = workShiftRepository.findAll();
-            if (defaultShifts.isEmpty()) {
-                defaultShifts = List.of(
-                        new WorkShift(1L, "Ca sáng", LocalTime.of(8, 0), LocalTime.of(11, 30)),
-                        new WorkShift(2L, "Ca chiều", LocalTime.of(13, 30), LocalTime.of(17, 0))
-                );
-            }
-
-            for (WorkShift shift : defaultShifts) {
+            for (WorkShift shift : getDefaultShifts()) {
                 LocalTime current = shift.getStartTime();
                 LocalTime end = shift.getEndTime();
 
@@ -181,6 +176,36 @@ public class AppointmentService {
         summary.setSlots(slots);
 
         return summary;
+    }
+
+    private List<WorkShift> getDefaultShifts() {
+        List<WorkShift> shifts = workShiftRepository.findAll();
+        if (shifts.isEmpty()) {
+            return List.of(
+                    new WorkShift(1L, "Ca sáng", LocalTime.of(8, 0), LocalTime.of(11, 30)),
+                    new WorkShift(2L, "Ca chiều", LocalTime.of(13, 30), LocalTime.of(17, 0))
+            );
+        }
+        return shifts;
+    }
+
+    /**
+     * Giờ bắt đầu của khung giờ khám cuối cùng trong ngày (theo các ca làm việc của phòng khám)
+     */
+    @Transactional(readOnly = true)
+    public LocalTime getLastSlotStart() {
+        return getDefaultShifts().stream()
+                .map(WorkShift::getEndTime)
+                .max(Comparator.naturalOrder())
+                .orElseThrow()
+                .minusMinutes(30);
+    }
+
+    /**
+     * Khung giờ đã qua khi giờ bắt đầu không còn ở tương lai
+     */
+    private boolean isPastSlot(LocalDate date, LocalTime time) {
+        return !LocalDateTime.of(date, time).isAfter(LocalDateTime.now());
     }
 
     /**
@@ -241,6 +266,25 @@ public class AppointmentService {
     }
 
     /**
+     * Các khoa khám đang hoạt động, kèm thông tin khoa đã có bác sĩ hay chưa
+     */
+    @Transactional(readOnly = true)
+    public List<BookingDepartmentDto> getBookingDepartments() {
+        Set<Long> staffedDepartmentIds = getDepartmentIdsWithDoctors();
+        return departmentRepository.findByIsActiveTrueOrderByNameAsc().stream()
+                .filter(d -> !NON_CLINICAL_DEPARTMENT_CODES.contains(d.getCode()))
+                .map(d -> new BookingDepartmentDto(d.getId(), d.getCode(), d.getName(), staffedDepartmentIds.contains(d.getId())))
+                .collect(Collectors.toList());
+    }
+
+    private Set<Long> getDepartmentIdsWithDoctors() {
+        return getAvailableDoctors(null, null).stream()
+                .map(DoctorOptionDto::getDepartmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    /**
      * UC-LH02: Đặt lịch hẹn
      */
     @Transactional
@@ -253,6 +297,9 @@ public class AppointmentService {
         }
         if (req.getAppointmentTime() == null) {
             throw new IllegalArgumentException("Vui lòng chọn khung giờ khám");
+        }
+        if (isPastSlot(req.getAppointmentDate(), req.getAppointmentTime())) {
+            throw new IllegalArgumentException("Khung giờ khám đã qua. Vui lòng chọn khung giờ khác.");
         }
 
         // Tìm hoặc tạo hồ sơ bệnh nhân
@@ -281,6 +328,9 @@ public class AppointmentService {
         Long deptId = req.getDepartmentId();
         if (deptId == null && doctor != null && doctor.getDepartmentId() != null) {
             deptId = doctor.getDepartmentId();
+        }
+        if (deptId != null && !getDepartmentIdsWithDoctors().contains(deptId)) {
+            throw new IllegalArgumentException("Khoa khám đã chọn hiện chưa có bác sĩ, không thể đặt lịch. Vui lòng chọn khoa khác.");
         }
 
         // Sinh mã lịch hẹn duy nhất: LH-yyyyMMdd-XXXX
@@ -398,6 +448,13 @@ public class AppointmentService {
 
         if (req.getNewDate().isBefore(LocalDate.now())) {
             throw new IllegalArgumentException("Không thể dời lịch hẹn sang ngày trong quá khứ");
+        }
+
+        // Vẫn cho phép giữ nguyên giờ cũ (ví dụ chỉ đổi bác sĩ cho bệnh nhân đến trễ)
+        boolean isSameTime = req.getNewDate().equals(appointment.getAppointmentDate())
+                && req.getNewTime().equals(appointment.getAppointmentTime());
+        if (!isSameTime && isPastSlot(req.getNewDate(), req.getNewTime())) {
+            throw new IllegalArgumentException("Khung giờ mới đã qua. Vui lòng chọn khung giờ khác.");
         }
 
         Long targetDoctorId = req.getNewDoctorId() != null ? req.getNewDoctorId() : appointment.getDoctorId();

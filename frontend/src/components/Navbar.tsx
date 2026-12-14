@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import type { AuthUser } from '../types'
+import { getPrimaryRole } from '../utils/roles'
 
 interface NavbarProps {
   currentUser: AuthUser | null
@@ -50,12 +51,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const canManageAccounts =
     isSuperAdmin ||
-    userPermissions.includes('USER_VIEW') ||
-    userPermissions.includes('USER_CREATE') ||
-    userPermissions.includes('USER_LOCK')
+    userPermissions.includes('USER_VIEW')
 
   const canManageRoles =
-    isSuperAdmin ||
+    userRoles.includes('admin') ||
     userPermissions.includes('ROLE_MANAGE') ||
     userPermissions.includes('ROLE_ASSIGN')
 
@@ -64,12 +63,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     userPermissions.includes('RECORD_ACCESS_VIEW')
 
   const canManageHR = isSuperAdmin
-
-  const hasAdminPerm = canManageAccounts || canManageRoles || canViewAuditLog
-
-  const canManage = Boolean(
-    currentUser && (isSuperAdmin || hasAdminPerm)
-  )
 
   const isStaff = Boolean(
     currentUser &&
@@ -276,7 +269,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     },
     canAccessReports && {
       to: '/bao-cao',
-      title: canManage ? 'Báo cáo & Thống kê tổng hợp' : isDoctor ? 'Thống kê bệnh tật' : 'Báo cáo kho dược',
+      title: isSuperAdmin ? 'Báo cáo & Thống kê tổng hợp' : isDoctor ? 'Thống kê bệnh tật' : 'Báo cáo kho dược',
       desc: 'Biểu đồ doanh thu, số lượt khám và báo cáo xuất nhập',
       color: '#0284c7',
       bg: '#f0f9ff',
@@ -550,7 +543,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 className="btn btn-light btn-sm"
                 onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                title={`${currentUser.username} (${currentUser.roles[0] || 'Người dùng'})`}
+                title={`${currentUser.username} (${getPrimaryRole(currentUser.roles) || 'Người dùng'})`}
                 style={{
                   border: '1px solid var(--border)',
                   fontWeight: 650,
@@ -561,7 +554,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   display: 'inline-block',
                 }}
               >
-                {currentUser.username} ({currentUser.roles[0] || 'Người dùng'})
+                {currentUser.username} ({getPrimaryRole(currentUser.roles) || 'Người dùng'})
               </button>
 
               {userDropdownOpen && (
@@ -789,69 +782,75 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </>
                   )}
 
-                  {canManage && (
-                    <>
-                      <Link
-                        to="/quan-ly-nhan-su"
-                        onClick={() => setUserDropdownOpen(false)}
-                        style={{
-                          display: 'block',
-                          padding: '10px 16px',
-                          fontSize: '13.5px',
-                          color: '#4338ca',
-                        }}
-                      >
-                        Quản lý hồ sơ nhân sự
-                      </Link>
-                      <Link
-                        to="/quan-ly-chuyen-khoa"
-                        onClick={() => setUserDropdownOpen(false)}
-                        style={{
-                          display: 'block',
-                          padding: '10px 16px',
-                          fontSize: '13.5px',
-                          color: '#4338ca',
-                        }}
-                      >
-                        Chuyên khoa & Phòng khám
-                      </Link>
-                      <Link
-                        to="/admin/tai-khoan"
-                        onClick={() => setUserDropdownOpen(false)}
-                        style={{
-                          display: 'block',
-                          padding: '10px 16px',
-                          fontSize: '13.5px',
-                          color: '#4338ca',
-                        }}
-                      >
-                        Quản lý tài khoản
-                      </Link>
-                      <Link
-                        to="/admin/phan-quyen"
-                        onClick={() => setUserDropdownOpen(false)}
-                        style={{
-                          display: 'block',
-                          padding: '10px 16px',
-                          fontSize: '13.5px',
-                          color: '#4338ca',
-                        }}
-                      >
-                        Phân quyền chức năng
-                      </Link>
-                      <Link
-                        to="/admin/nhat-ky-ho-so"
-                        onClick={() => setUserDropdownOpen(false)}
-                        style={{
-                          display: 'block',
-                          padding: '10px 16px',
-                          fontSize: '13.5px',
-                          color: '#4338ca',
-                        }}
-                      >
-                        Nhật ký truy cập hồ sơ
-                      </Link>
-                    </>
+                  {canManageHR && (
+                    <Link
+                      to="/quan-ly-nhan-su"
+                      onClick={() => setUserDropdownOpen(false)}
+                      style={{
+                        display: 'block',
+                        padding: '10px 16px',
+                        fontSize: '13.5px',
+                        color: '#4338ca',
+                      }}
+                    >
+                      Quản lý hồ sơ nhân sự
+                    </Link>
+                  )}
+                  {canManageHR && (
+                    <Link
+                      to="/quan-ly-chuyen-khoa"
+                      onClick={() => setUserDropdownOpen(false)}
+                      style={{
+                        display: 'block',
+                        padding: '10px 16px',
+                        fontSize: '13.5px',
+                        color: '#4338ca',
+                      }}
+                    >
+                      Chuyên khoa & Phòng khám
+                    </Link>
+                  )}
+                  {canManageAccounts && (
+                    <Link
+                      to="/admin/tai-khoan"
+                      onClick={() => setUserDropdownOpen(false)}
+                      style={{
+                        display: 'block',
+                        padding: '10px 16px',
+                        fontSize: '13.5px',
+                        color: '#4338ca',
+                      }}
+                    >
+                      Quản lý tài khoản
+                    </Link>
+                  )}
+                  {canManageRoles && (
+                    <Link
+                      to="/admin/phan-quyen"
+                      onClick={() => setUserDropdownOpen(false)}
+                      style={{
+                        display: 'block',
+                        padding: '10px 16px',
+                        fontSize: '13.5px',
+                        color: '#4338ca',
+                      }}
+                    >
+                      Phân quyền chức năng
+                    </Link>
+                  )}
+                  {canViewAuditLog && (
+                    <Link
+                      to="/admin/nhat-ky-ho-so"
+                      onClick={() => setUserDropdownOpen(false)}
+                      style={{
+                        display: 'block',
+                        padding: '10px 16px',
+                        fontSize: '13.5px',
+                        color: '#4338ca',
+                      }}
+                    >
+                      Nhật ký truy cập hồ sơ
+                    </Link>
                   )}
 
                   {canAccessReports && (
@@ -866,7 +865,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         fontWeight: 650,
                       }}
                     >
-                      {canManage ? 'Báo cáo & Thống kê' : isDoctor ? 'Thống kê bệnh' : 'Báo cáo kho dược'}
+                      {isSuperAdmin ? 'Báo cáo & Thống kê' : isDoctor ? 'Thống kê bệnh' : 'Báo cáo kho dược'}
                     </Link>
                   )}
 
@@ -992,28 +991,34 @@ export const Navbar: React.FC<NavbarProps> = ({
                   Đăng ký nghỉ / Đổi ca
                 </Link>
               )}
-              {canManage && (
-                <>
-                  <Link to="/quan-ly-nhan-su" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
-                    Quản lý hồ sơ nhân sự
-                  </Link>
-                  <Link to="/quan-ly-chuyen-khoa" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
-                    Chuyên khoa & Phòng khám
-                  </Link>
-                  <Link to="/admin/tai-khoan" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
-                    Quản lý tài khoản
-                  </Link>
-                  <Link to="/admin/phan-quyen" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
-                    Phân quyền chức năng
-                  </Link>
-                  <Link to="/admin/nhat-ky-ho-so" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
-                    Nhật ký truy cập hồ sơ
-                  </Link>
-                </>
+              {canManageHR && (
+                <Link to="/quan-ly-nhan-su" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
+                  Quản lý hồ sơ nhân sự
+                </Link>
+              )}
+              {canManageHR && (
+                <Link to="/quan-ly-chuyen-khoa" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
+                  Chuyên khoa & Phòng khám
+                </Link>
+              )}
+              {canManageAccounts && (
+                <Link to="/admin/tai-khoan" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
+                  Quản lý tài khoản
+                </Link>
+              )}
+              {canManageRoles && (
+                <Link to="/admin/phan-quyen" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
+                  Phân quyền chức năng
+                </Link>
+              )}
+              {canViewAuditLog && (
+                <Link to="/admin/nhat-ky-ho-so" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#4338ca' }}>
+                  Nhật ký truy cập hồ sơ
+                </Link>
               )}
               {canAccessReports && (
                 <Link to="/bao-cao" onClick={() => setMobileMenuOpen(false)} style={{ padding: '6px 0', fontWeight: 650, color: '#0284c7' }}>
-                  {canManage ? 'Báo cáo & Thống kê' : isDoctor ? 'Thống kê bệnh' : 'Báo cáo kho dược'}
+                  {isSuperAdmin ? 'Báo cáo & Thống kê' : isDoctor ? 'Thống kê bệnh' : 'Báo cáo kho dược'}
                 </Link>
               )}
             </>

@@ -4,6 +4,7 @@ import com.clinic.clinic_management.controller.WebController;
 import com.clinic.clinic_management.dto.AccountDtos.*;
 import com.clinic.clinic_management.dto.AuthDtos.*;
 import com.clinic.clinic_management.entity.Role;
+import com.clinic.clinic_management.entity.User;
 import com.clinic.clinic_management.repository.AppointmentRepository;
 import com.clinic.clinic_management.repository.RoleRepository;
 import com.clinic.clinic_management.repository.StaffScheduleRepository;
@@ -293,9 +294,12 @@ class ClinicManagementApplicationTests {
 			rolePermissionService.assignRolesToUser(9L, Set.of("doctor"), 9L, "127.0.0.1");
 		}, "Benh nhan khong duoc phep gan vai tro");
 
-		// Manager (user 2) or Admin (user 1) can assign roles
-		UserSummary userSummary = rolePermissionService.assignRolesToUser(9L, Set.of("patient", "receptionist"), 2L, "127.0.0.1");
-		assertTrue(userSummary.getRoles().contains("receptionist"), "Manager co the gan vai tro moi cho nguoi dung");
+		// Manager (user 2) cannot assign roles, Admin (user 1) can
+		assertThrows(SecurityException.class, () -> {
+			rolePermissionService.assignRolesToUser(9L, Set.of("doctor"), 2L, "127.0.0.1");
+		}, "Quan ly khong duoc phep gan vai tro");
+		UserSummary userSummary = rolePermissionService.assignRolesToUser(9L, Set.of("patient", "receptionist"), 1L, "127.0.0.1");
+		assertTrue(userSummary.getRoles().contains("receptionist"), "Admin co the gan vai tro moi cho nguoi dung");
 
 		// Revert role to patient
 		rolePermissionService.assignRolesToUser(9L, Set.of("patient"), 1L, "127.0.0.1");
@@ -1987,17 +1991,19 @@ class ClinicManagementApplicationTests {
 	void testCreateDoctorAccountCreatesProfile() {
 		CreateAccountRequest req = new CreateAccountRequest();
 		req.setUsername("bs_tmh_test");
+		req.setEmail("bs_tmh_test@testclinic.vn");
 		req.setPassword("password123");
 		req.setRoleCodes(Set.of("doctor"));
 		req.setGender("FEMALE");
 		req.setSpecialty("Tai Mui Hong");
 		req.setLicenseNumber("CCHN_TEST_TMH");
-		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"), "Thieu khoa");
+		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 2L, "127.0.0.1"), "Thieu khoa");
 
 		req.setUsername("bs_tmh_test2");
+		req.setEmail("bs_tmh_test2@testclinic.vn");
 		req.setDepartmentId(3L);
 		req.setFullName("BS. Test Tai Mui Hong");
-		Long userId = accountManagementService.createAccount(req, 1L, "127.0.0.1").getId();
+		Long userId = accountManagementService.createAccount(req, 2L, "127.0.0.1").getId();
 
 		var staff = staffRepository.findByUserId(userId).orElseThrow();
 		assertEquals(3L, staff.getDepartmentId());
@@ -2007,8 +2013,142 @@ class ClinicManagementApplicationTests {
 		assertTrue(appointmentService.getBookingDepartments().stream().anyMatch(d -> d.departmentId().equals(3L) && d.hasDoctor()));
 
 		req.setUsername("bs_tmh_test3");
-		var ex = assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"));
+		req.setEmail("bs_tmh_test3@testclinic.vn");
+		var ex = assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 2L, "127.0.0.1"));
 		assertTrue(ex.getMessage().contains("CCHN"));
+	}
+
+	// Email sai dinh dang, sai ten mien Gmail, Gmail qua ngan hoac trung (khac hoa thuong) deu bi tu choi (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testCreateAccountValidatesEmail() {
+		CreateAccountRequest req = new CreateAccountRequest();
+		req.setUsername("email_test");
+		req.setPassword("password123");
+		req.setRoleCodes(Set.of("patient"));
+		for (String bad : new String[]{null, " ", "abc", "a@b", "a b@gmail.com", "nguyenvana@gmail", "nguyen..vana@gmail.com", ".nguyenvana@gmail.com",
+				"nguyenvana@gmial.com", "benhnhan@gmaiil.com", "nguyenvana@gmail.com.vn", "nguyenvana@gmail.con", "letan@gmail.com", "nguyen_vana@gmail.com", "nguyễnvana@gmail.com"}) {
+			req.setEmail(bad);
+			var ex = assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 2L, "127.0.0.1"), "Phai tu choi: " + bad);
+			assertTrue(ex.getMessage().contains("mail"), ex.getMessage());
+		}
+		req.setEmail(" Email.Kiemtra.Test@Gmail.com ");
+		assertEquals("email.kiemtra.test@gmail.com", accountManagementService.createAccount(req, 2L, "127.0.0.1").getEmail());
+
+		req.setUsername("email_test2");
+		req.setEmail("EMAIL.kiemtra.test@gmail.com");
+		var dup = assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 2L, "127.0.0.1"));
+		assertTrue(dup.getMessage().contains("đã được sử dụng"));
+	}
+
+	private void actAs(String... authorities) {
+		org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+				new org.springframework.security.authentication.TestingAuthenticationToken("test", "x", authorities));
+	}
+
+	// Moi thao tac quan tri can dung quyen cua no; khong tin adminId do trinh duyet gui len (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testAdminActionsRequireMatchingPermission() {
+		User target = new User();
+		target.setUsername("khoa_quyen_test");
+		target.setPasswordHash("x");
+		target.setIsActive(true);
+		target.setRoles(new java.util.HashSet<>(Set.of(roleRepository.findByCode("patient").orElseThrow())));
+		Long targetId = userRepository.saveAndFlush(target).getId();
+		User admin = new User();
+		admin.setUsername("admin_quyen_test");
+		admin.setPasswordHash("x");
+		admin.setIsActive(true);
+		admin.setRoles(new java.util.HashSet<>(Set.of(roleRepository.findByCode("admin").orElseThrow())));
+		Long adminId = userRepository.saveAndFlush(admin).getId();
+		var dept = new com.clinic.clinic_management.dto.StaffSchedulingDtos.DepartmentRequest();
+		try {
+			// Chua dang nhap nhung gui adminId that; le tan co USER_VIEW; bac si co RECORD_ACCESS_VIEW
+			for (String[] who : List.of(new String[]{"ROLE_ANONYMOUS"}, new String[]{"ROLE_RECEPTIONIST", "USER_VIEW"}, new String[]{"ROLE_DOCTOR", "RECORD_ACCESS_VIEW"})) {
+				actAs(who);
+				assertThrows(SecurityException.class, () -> accountManagementService.toggleAccountStatus(targetId, false, "", adminId, "127.0.0.1"));
+				assertThrows(SecurityException.class, () -> accountManagementService.createAccount(new CreateAccountRequest(), adminId, "127.0.0.1"));
+				assertThrows(SecurityException.class, () -> rolePermissionService.assignRolesToUser(targetId, Set.of("admin"), adminId, "127.0.0.1"));
+				assertThrows(SecurityException.class, () -> rolePermissionService.assignPermissionsToRole(1L, Set.of(), adminId, "127.0.0.1"));
+				assertThrows(SecurityException.class, () -> staffSchedulingService.createDepartment(dept, adminId, "127.0.0.1"));
+			}
+			actAs("ROLE_DOCTOR", "RECORD_ACCESS_VIEW");
+			assertThrows(SecurityException.class, () -> accountManagementService.syncUsersFromKeycloak(adminId));
+			assertDoesNotThrow(() -> recordAccessLogService.getMedicalRecordAccessLogs(adminId));
+			actAs("ROLE_ANONYMOUS");
+			assertThrows(SecurityException.class, () -> recordAccessLogService.getMedicalRecordAccessLogs(null));
+			assertThrows(SecurityException.class, () -> accountManagementService.getAllAccounts(null));
+			assertThrows(SecurityException.class, () -> authService.resolveActorId(adminId));
+
+			// Quan ly: khoa duoc nguoi dung thuong, khong khoa duoc admin, khong phan quyen
+			actAs("ROLE_MANAGER");
+			assertFalse(accountManagementService.toggleAccountStatus(targetId, false, "", 2L, "127.0.0.1").getIsActive());
+			assertThrows(IllegalArgumentException.class, () -> accountManagementService.toggleAccountStatus(adminId, false, "", 2L, "127.0.0.1"));
+			assertThrows(SecurityException.class, () -> rolePermissionService.assignRolesToUser(targetId, Set.of("receptionist"), 2L, "127.0.0.1"));
+
+			// Nguoi duoc cap ROLE_ASSIGN gan duoc vai tro thuong nhung khong tu nang len admin
+			actAs("ROLE_RECEPTIONIST", "ROLE_ASSIGN");
+			assertThrows(SecurityException.class, () -> rolePermissionService.assignRolesToUser(targetId, Set.of("admin"), 2L, "127.0.0.1"));
+			actAs("ROLE_ADMIN");
+			assertTrue(rolePermissionService.assignRolesToUser(targetId, Set.of("receptionist"), 2L, "127.0.0.1").getRoles().contains("receptionist"));
+		} finally {
+			org.springframework.security.core.context.SecurityContextHolder.clearContext();
+		}
+	}
+
+	// Tai khoan le tan tao o trang quan tri co ho so nhan vien ngay (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testCreateReceptionistAccountCreatesStaffProfile() {
+		CreateAccountRequest req = new CreateAccountRequest();
+		req.setUsername("letan_hoso_test");
+		req.setPassword("password123");
+		req.setEmail("letan_hoso_test@testclinic.vn");
+		req.setRoleCodes(Set.of("receptionist"));
+		req.setFullName("Le Tan Test");
+		req.setGender("FEMALE");
+		Long userId = accountManagementService.createAccount(req, 2L, "127.0.0.1").getId();
+
+		var profile = staffSchedulingService.getStaffById(staffRepository.findByUserId(userId).orElseThrow().getId());
+		assertEquals("Le Tan Test", profile.fullName);
+		assertEquals("letan_hoso_test@testclinic.vn", profile.email);
+		assertTrue(profile.staffCode.startsWith("LT"));
+		assertTrue(appointmentService.getAvailableDoctors(null, null).stream().noneMatch(d -> d.getDoctorId().equals(profile.id)));
+	}
+
+	// Tai khoan nhan vien cu chua co ho so thi tu bo sung duoc, chi voi JWT cua chinh minh (rollback)
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void testStaffCreatesOwnMissingProfile() {
+		User user = new User();
+		user.setUsername("letan_cu_test");
+		user.setEmail("letan_cu_test@testclinic.vn");
+		user.setPasswordHash("x");
+		user.setIsActive(true);
+		user.setRoles(new java.util.HashSet<>(Set.of(roleRepository.findByCode("receptionist").orElseThrow())));
+		userRepository.saveAndFlush(user);
+
+		assertThrows(SecurityException.class, () -> authService.getVerifiedUser());
+		try {
+			var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "none")
+					.claim("email", "Letan_cu_test@testclinic.vn").build();
+			org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+					new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt, List.of(), "letan_cu_test"));
+			User verified = authService.getVerifiedUser();
+			assertEquals(user.getId(), verified.getId());
+
+			var req = new com.clinic.clinic_management.dto.StaffSchedulingDtos.StaffUpdateRequest();
+			req.fullName = "Le Tan Cu";
+			req.gender = "MALE";
+			req.departmentId = 2L;
+			var created = staffSchedulingService.createOwnStaffProfile(verified, req, "127.0.0.1");
+			assertEquals("Le Tan Cu", created.fullName);
+			assertNull(created.departmentId, "Khoa phai do quan ly gan");
+			assertThrows(IllegalArgumentException.class, () -> staffSchedulingService.createOwnStaffProfile(verified, req, "127.0.0.1"));
+		} finally {
+			org.springframework.security.core.context.SecurityContextHolder.clearContext();
+		}
 	}
 
 	// Keycloak loi thi khong luu tai khoan noi bo
@@ -2019,9 +2159,10 @@ class ClinicManagementApplicationTests {
 						org.mockito.ArgumentMatchers.eq("password123"), org.mockito.ArgumentMatchers.eq(List.of("patient")));
 		CreateAccountRequest req = new CreateAccountRequest();
 		req.setUsername("kc_fail_test");
+		req.setEmail("kc_fail_test@testclinic.vn");
 		req.setPassword("password123");
 		req.setRoleCodes(Set.of("patient"));
-		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 1L, "127.0.0.1"));
+		assertThrows(IllegalArgumentException.class, () -> accountManagementService.createAccount(req, 2L, "127.0.0.1"));
 		assertFalse(userRepository.existsByUsername("kc_fail_test"));
 	}
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { getEmailError } from '../utils/email'
 import { useLocation } from 'react-router-dom'
 import type {
   AuthUser,
@@ -145,6 +146,12 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!currentUser) return
+
+    const emailError = getEmailError(formStaff.email)
+    if (emailError) {
+      showNotification(emailError, true)
+      return
+    }
 
     try {
       setLoading(true)
@@ -1851,9 +1858,10 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">Email cơ quan</label>
+                    <label className="form-label">Email đăng nhập{showCreateStaffModal ? ' *' : ''}</label>
                     <input
                       type="email"
+                      required={showCreateStaffModal}
                       className="form-control"
                       value={formStaff.email}
                       onChange={(e) => setFormStaff({ ...formStaff, email: e.target.value })}

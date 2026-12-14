@@ -12,4 +12,16 @@ const keycloak = new Keycloak({
   clientId: 'clinic-frontend',
 })
 
+// Token chỉ sống vài phút: tự làm mới khi hết hạn để các thao tác sau đó (như tạo tài khoản) không bị từ chối 401
+keycloak.onTokenExpired = () => {
+  keycloak
+    .updateToken(30)
+    .then(() => {
+      if (keycloak.token && localStorage.getItem('clinic_auth_user')) {
+        localStorage.setItem('clinic_auth_token', keycloak.token)
+      }
+    })
+    .catch(() => {})
+}
+
 export default keycloak

@@ -121,13 +121,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     const loginEmail = currentUser.email || (currentUser.username?.includes('@') ? currentUser.username : '')
     const defaultFullName = currentUser.username && !currentUser.username.includes('@') ? currentUser.username : ''
 
+    // Không giữ lại hồ sơ của tài khoản đăng nhập trước
+    setStaffData(null)
+    setPatientData(null)
+
     const fetchProfile = async () => {
       try {
         if (isStaff) {
           const res = await fetch(`/api/staff/me?userId=${currentUser.id}`)
           if (res.ok) {
-            const data: StaffProfileData = await res.json()
-            if (data && data.id) {
+            const text = await res.text()
+            const data: StaffProfileData | null = text ? JSON.parse(text) : null
+            if (!data || !data.id) {
+              // Tài khoản chưa có hồ sơ nhân viên -> điền sẵn thông tin đã nhập khi tạo tài khoản
+              setFormData({
+                fullName: defaultFullName,
+                gender: 'MALE',
+                dateOfBirth: '',
+                phone: currentUser.phone || '',
+                email: loginEmail,
+                identityCard: '',
+                address: '',
+                emergencyContactName: '',
+                emergencyContactPhone: '',
+                bloodGroup: '',
+                drugAllergies: '',
+                biography: '',
+              })
+            } else {
               setStaffData(data)
               setFormData({
                 fullName: data.fullName || '',
@@ -237,7 +258,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setSubmitting(true)
 
     try {
-      if (isStaff && staffData?.id) {
+      if (isStaff) {
         const updatePayload = {
           fullName: formData.fullName,
           gender: formData.gender,
@@ -249,8 +270,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           biography: isDoctor ? formData.biography : undefined,
         }
 
-        const res = await fetch(`/api/staff/${staffData.id}?actorUserId=${currentUser.id}`, {
-          method: 'PUT',
+        const res = await fetch(staffData?.id ? `/api/staff/${staffData.id}?actorUserId=${currentUser.id}` : '/api/staff/me', {
+          method: staffData?.id ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(updatePayload),
         })

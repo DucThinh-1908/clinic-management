@@ -1,6 +1,7 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.StaffSchedulingDtos.*;
+import com.clinic.clinic_management.service.AuthService;
 import com.clinic.clinic_management.service.StaffSchedulingService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,6 +20,9 @@ public class StaffSchedulingController {
 
     @Autowired
     private StaffSchedulingService staffSchedulingService;
+
+    @Autowired
+    private AuthService authService;
 
     // Helper to get client IP
     private String getClientIp(HttpServletRequest request) {
@@ -62,6 +66,15 @@ public class StaffSchedulingController {
                 .orElse(ResponseEntity.ok(null));
     }
 
+    @PostMapping("/staff/me")
+    public ResponseEntity<?> createMyStaffProfile(@RequestBody StaffUpdateRequest req, HttpServletRequest request) {
+        try {
+            return ResponseEntity.ok(staffSchedulingService.createOwnStaffProfile(authService.getVerifiedUser(), req, getClientIp(request)));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", String.valueOf(e.getMessage())));
+        }
+    }
+
     @PostMapping("/staff")
     public ResponseEntity<?> createStaff(
             @RequestBody StaffCreateRequest req,
@@ -82,7 +95,7 @@ public class StaffSchedulingController {
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            StaffResponse res = staffSchedulingService.updateStaff(id, req, actorUserId, getClientIp(request));
+            StaffResponse res = staffSchedulingService.updateStaff(id, req, authService.resolveActorId(actorUserId), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Cập nhật hồ sơ nhân sự thành công.", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));

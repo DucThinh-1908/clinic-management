@@ -48,9 +48,7 @@ public class RolePermissionService {
     }
 
     public List<Role> getAllRoles(Long requesterId) {
-        if (requesterId != null) {
-            authService.validateAdminOrManager(requesterId);
-        }
+        authService.validateRoleCatalogAccess(requesterId);
         return getAllRoles();
     }
 
@@ -59,9 +57,7 @@ public class RolePermissionService {
     }
 
     public List<Permission> getAllPermissions(Long requesterId) {
-        if (requesterId != null) {
-            authService.validateAdminOrManager(requesterId);
-        }
+        authService.validateRoleAdministration(requesterId);
         return getAllPermissions();
     }
 
@@ -74,7 +70,7 @@ public class RolePermissionService {
 
     @Transactional
     public UserSummary assignRolesToUser(Long userId, AssignRolesRequest request, Long adminId, String ipAddress) {
-        authService.validateAdminOrManager(adminId);
+        authService.validateRoleAdministration(adminId);
         Optional<User> userOpt = userRepository.findById(userId);
         if (userOpt.isEmpty()) {
             throw new IllegalArgumentException("Không tìm thấy người dùng với ID: " + userId);
@@ -87,6 +83,12 @@ public class RolePermissionService {
             for (String code : roleCodes) {
                 roleRepository.findByCode(code).ifPresent(roles::add);
             }
+        }
+        // Chỉ quản trị hệ thống mới được cấp hoặc gỡ vai trò quản trị
+        boolean wasAdmin = user.getRoles() != null && user.getRoles().stream().anyMatch(r -> "admin".equalsIgnoreCase(r.getCode()));
+        boolean willBeAdmin = roles.stream().anyMatch(r -> "admin".equalsIgnoreCase(r.getCode()));
+        if (wasAdmin != willBeAdmin && !authService.isAdmin(adminId)) {
+            throw new SecurityException("Chỉ quản trị hệ thống mới được cấp hoặc gỡ vai trò quản trị.");
         }
         user.setRoles(roles);
         user.setUpdatedAt(LocalDateTime.now());
@@ -190,7 +192,7 @@ public class RolePermissionService {
 
     @Transactional
     public Role assignPermissionsToRole(Long roleId, Set<String> permissionCodes, Long adminId, String ipAddress) {
-        authService.validateAdminOrManager(adminId);
+        authService.validateRoleAdministration(adminId);
         Optional<Role> roleOpt = roleRepository.findById(roleId);
         if (roleOpt.isEmpty()) {
             throw new IllegalArgumentException("Không tìm thấy vai trò với ID: " + roleId);

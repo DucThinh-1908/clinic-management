@@ -46,11 +46,16 @@ const ROLES_MAP = {
     'DISPENSATION_MANAGE', 'PRESCRIPTION_CREATE'
   ],
   receptionist: [
-    'APPOINTMENT_MANAGE', 'USER_VIEW'
+    'APPOINTMENT_MANAGE'
   ],
   patient: [
     'APPOINTMENT_MANAGE', 'MEDICAL_RECORD_VIEW'
   ],
+};
+
+// Quyền từng được gán nhưng nay phải gỡ khỏi vai trò
+const REVOKED_PERMISSIONS = {
+  receptionist: ['USER_VIEW'],
 };
 
 const DEFAULT_USERS = [
@@ -266,6 +271,16 @@ async function main() {
       });
       console.log(`   ✓ Role "${roleName}": Đã liên kết ${rolesToAssign.length} quyền.`);
     }
+  }
+
+  for (const [roleName, permNames] of Object.entries(REVOKED_PERMISSIONS)) {
+    const rolesToRemove = permNames.map(name => clientRoleMap.get(name)).filter(Boolean);
+    const res = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/roles/${roleName}/composites`, {
+      method: 'DELETE',
+      headers: authHeaders,
+      body: JSON.stringify(rolesToRemove),
+    });
+    console.log(res.ok ? `   ✓ Role "${roleName}": Đã gỡ ${permNames.join(', ')}.` : `   ! Không gỡ được quyền khỏi role "${roleName}" (${res.status}).`);
   }
 
   // 6. Protocol Mapper cho claims "permissions"

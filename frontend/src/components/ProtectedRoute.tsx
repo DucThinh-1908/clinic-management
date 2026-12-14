@@ -1,6 +1,7 @@
 import React from 'react'
 import { Navigate, Link } from 'react-router-dom'
 import type { AuthUser } from '../types'
+import { getPrimaryRole } from '../utils/roles'
 
 interface ProtectedRouteProps {
   currentUser: AuthUser | null
@@ -75,14 +76,15 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if ((allowedRoles.length > 0 || allowedPermissions.length > 0) && !hasAccess) {
     const getRoleDisplayName = (roles: string[]) => {
-      if (roles.includes('pharmacist')) return 'Dược sĩ'
-      if (roles.includes('doctor')) return 'Bác sĩ'
-      if (roles.includes('nurse')) return 'Điều dưỡng'
-      if (roles.includes('receptionist')) return 'Lễ tân'
-      if (roles.includes('technician')) return 'Kỹ thuật viên'
-      if (roles.includes('cashier')) return 'Thu ngân'
-      if (roles.includes('manager')) return 'Quản lý phòng khám'
-      if (roles.includes('admin')) return 'Quản trị viên'
+      const role = getPrimaryRole(roles)
+      if (role === 'admin') return 'Quản trị viên'
+      if (role === 'manager') return 'Quản lý phòng khám'
+      if (role === 'doctor') return 'Bác sĩ'
+      if (role === 'nurse') return 'Điều dưỡng'
+      if (role === 'receptionist') return 'Lễ tân'
+      if (role === 'pharmacist') return 'Dược sĩ'
+      if (role === 'cashier') return 'Thu ngân'
+      if (role === 'technician') return 'Kỹ thuật viên'
       return 'Người dùng'
     }
 

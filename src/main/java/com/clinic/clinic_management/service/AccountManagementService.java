@@ -76,9 +76,7 @@ public class AccountManagementService {
     }
 
     public List<UserSummary> getAllAccounts(Long requesterId) {
-        if (requesterId != null) {
-            authService.validateAdminOrManager(requesterId);
-        }
+        authService.validatePermission(requesterId, "USER_VIEW");
         try {
             syncUsersFromKeycloak();
         } catch (Exception ignored) {}
@@ -87,15 +85,16 @@ public class AccountManagementService {
 
     @Transactional
     public UserSummary createAccount(CreateAccountRequest request, Long adminId, String ipAddress) {
-        authService.validateAdminOrManager(adminId);
+        authService.validatePermission(adminId, "USER_CREATE");
         if (request.getUsername() == null || request.getUsername().trim().isEmpty()) {
             throw new IllegalArgumentException("Tên đăng nhập không được để trống.");
         }
         if (userRepository.existsByUsername(request.getUsername().trim())) {
             throw new IllegalArgumentException("Tên đăng nhập '" + request.getUsername() + "' đã được sử dụng.");
         }
-        if (request.getEmail() != null && !request.getEmail().trim().isEmpty() && userRepository.existsByEmail(request.getEmail().trim())) {
-            throw new IllegalArgumentException("Email '" + request.getEmail() + "' đã được sử dụng.");
+        String email = AccountEmailValidator.normalize(request.getEmail());
+        if (userRepository.findFirstByEmailIgnoreCase(email).isPresent()) {
+            throw new IllegalArgumentException("Email '" + email + "' đã được sử dụng.");
         }
         if (request.getPhone() != null && !request.getPhone().trim().isEmpty() && userRepository.existsByPhone(request.getPhone().trim())) {
             throw new IllegalArgumentException("Số điện thoại '" + request.getPhone() + "' đã được sử dụng.");
@@ -107,7 +106,7 @@ public class AccountManagementService {
                 ? request.getPassword().trim()
                 : "CarePlus@123";
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        user.setEmail(request.getEmail() != null && !request.getEmail().isBlank() ? request.getEmail().trim() : null);
+        user.setEmail(email);
         user.setPhone(request.getPhone() != null && !request.getPhone().isBlank() ? request.getPhone().trim() : null);
         user.setIsActive(true);
         user.setIsVerified(true);
@@ -127,22 +126,26 @@ public class AccountManagementService {
 
         User saved = userRepository.save(user);
 
-        // Bác sĩ cần có hồ sơ nhân viên và hồ sơ bác sĩ thì mới xuất hiện khi đặt lịch
-        if (saved.getRoles().stream().anyMatch(r -> "doctor".equalsIgnoreCase(r.getCode()))) {
-            if (request.getDepartmentId() == null) {
+        // Mọi vai trò nội bộ đều cần hồ sơ nhân viên; bác sĩ có thêm hồ sơ bác sĩ thì mới xuất hiện khi đặt lịch
+        String staffRole = StaffSchedulingService.findStaffRole(saved);
+        if (staffRole != null) {
+            boolean isDoctor = "doctor".equals(staffRole);
+            if (isDoctor && request.getDepartmentId() == null) {
                 throw new IllegalArgumentException("Bác sĩ bắt buộc phải được gán Khoa/Phòng ban công tác.");
             }
             StaffCreateRequest staff = new StaffCreateRequest();
             staff.userId = saved.getId();
-            staff.roleCode = "doctor";
+            staff.roleCode = staffRole;
             staff.fullName = request.getFullName();
             staff.gender = request.getGender();
             staff.departmentId = request.getDepartmentId();
-            staff.specialty = request.getSpecialty();
             staff.qualification = request.getQualification();
-            staff.licenseNumber = request.getLicenseNumber();
-            staff.consultationFee = request.getConsultationFee();
-            staffSchedulingService.createStaff(staff, adminId, ipAddress);
+            if (isDoctor) {
+                staff.specialty = request.getSpecialty();
+                staff.licenseNumber = request.getLicenseNumber();
+                staff.consultationFee = request.getConsultationFee();
+            }
+            staffSchedulingService.saveNewStaff(staff, adminId, ipAddress);
         }
 
         // Tạo luôn trên Keycloak; nếu Keycloak lỗi thì transaction rollback, không lưu tài khoản nội bộ
@@ -159,13 +162,17 @@ public class AccountManagementService {
 
     @Transactional
     public UserSummary toggleAccountStatus(Long userId, Boolean isActive, String reason, Long adminId, String ipAddress) {
-        authService.validateAdminOrManager(adminId);
+        authService.validatePermission(adminId, "USER_LOCK");
         Optional<User> userOpt = userRepository.findById(userId);
         if (userOpt.isEmpty()) {
             throw new IllegalArgumentException("Không tìm thấy tài khoản với ID: " + userId);
         }
 
         User user = userOpt.get();
+
+        if (isAdmin(user) && !authService.isAdmin(adminId)) {
+            throw new IllegalArgumentException("Quản lý không có quyền khóa tài khoản của Quản trị viên.");
+        }
 
         // Kiểm tra ràng buộc khi khóa tài khoản
         if (Boolean.FALSE.equals(isActive)) {
@@ -195,6 +202,12 @@ public class AccountManagementService {
         auditLogRepository.save(log);
 
         return authService.toUserSummary(updated);
+    }
+
+    @Transactional
+    public Map<String, Object> syncUsersFromKeycloak(Long requesterId) {
+        authService.validatePermission(requesterId, "USER_VIEW");
+        return syncUsersFromKeycloak();
     }
 
     @Transactional

@@ -287,49 +287,68 @@ public class AuthService {
         return summary;
     }
 
-    public boolean isAdminOrManager(Long userId) {
+    /**
+     * Vai trò và quyền của người đang thao tác. Với request HTTP chỉ tin JWT đã xác thực (chưa đăng nhập thì không có quyền gì),
+     * không tin userId do trình duyệt gửi lên. Chỉ tra theo userId khi gọi nội bộ, không qua HTTP.
+     */
+    private Set<String> getActorAuthorities(Long userId) {
+        Set<String> authorities = new HashSet<>();
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getAuthorities() != null) {
-            boolean hasJwtAuth = auth.getAuthorities().stream()
-                    .map(a -> a.getAuthority())
-                    .anyMatch(a -> "ROLE_ADMIN".equalsIgnoreCase(a) ||
-                                   "ROLE_MANAGER".equalsIgnoreCase(a) ||
-                                   "ROLE_MANAGE".equalsIgnoreCase(a) ||
-                                   "ROLE_ASSIGN".equalsIgnoreCase(a) ||
-                                   "USER_VIEW".equalsIgnoreCase(a) ||
-                                   "USER_CREATE".equalsIgnoreCase(a) ||
-                                   "USER_LOCK".equalsIgnoreCase(a) ||
-                                   "RECORD_ACCESS_VIEW".equalsIgnoreCase(a));
-            if (hasJwtAuth) return true;
+        if (auth != null) {
+            auth.getAuthorities().forEach(a -> authorities.add(a.getAuthority().toUpperCase()));
+            return authorities;
         }
-
-        if (userId == null) return false;
-        return userRepository.findById(userId)
-                .map(u -> {
-                    if (u.getRoles() == null) return false;
-                    boolean hasAdminRole = u.getRoles().stream()
-                            .anyMatch(r -> "admin".equalsIgnoreCase(r.getCode()) || "manager".equalsIgnoreCase(r.getCode()));
-                    if (hasAdminRole) return true;
-                    return u.getRoles().stream()
-                            .filter(r -> r.getPermissions() != null)
-                            .flatMap(r -> r.getPermissions().stream())
-                            .anyMatch(p -> "ROLE_MANAGE".equalsIgnoreCase(p.getCode()) ||
-                                           "ROLE_ASSIGN".equalsIgnoreCase(p.getCode()) ||
-                                           "USER_VIEW".equalsIgnoreCase(p.getCode()) ||
-                                           "USER_CREATE".equalsIgnoreCase(p.getCode()) ||
-                                           "USER_LOCK".equalsIgnoreCase(p.getCode()) ||
-                                           "RECORD_ACCESS_VIEW".equalsIgnoreCase(p.getCode()));
-                })
-                .orElse(false);
+        if (userId != null) {
+            userRepository.findById(userId).map(User::getRoles).orElse(Set.of()).forEach(role -> {
+                authorities.add("ROLE_" + role.getCode().toUpperCase());
+                if (role.getPermissions() != null) {
+                    role.getPermissions().forEach(p -> authorities.add(p.getCode().toUpperCase()));
+                }
+            });
+        }
+        return authorities;
     }
 
+    private void requireAny(Long userId, String... allowed) {
+        if (Collections.disjoint(getActorAuthorities(userId), Set.of(allowed))) {
+            throw new SecurityException("Truy cập bị từ chối: Tài khoản của bạn không có quyền thực hiện chức năng này.");
+        }
+    }
+
+    public boolean isAdmin(Long userId) {
+        return getActorAuthorities(userId).contains("ROLE_ADMIN");
+    }
+
+    public boolean isAdminOrManager(Long userId) {
+        return !Collections.disjoint(getActorAuthorities(userId), Set.of("ROLE_ADMIN", "ROLE_MANAGER"));
+    }
+
+    /** Chỉ quản trị hệ thống hoặc quản lý phòng khám (nhân sự, khoa phòng, lịch trực...) */
     public void validateAdminOrManager(Long userId) {
-        if (userId == null) {
-            throw new SecurityException("Yêu cầu quyền quản trị: Bạn cần đăng nhập tài khoản có thẩm quyền.");
-        }
-        if (!isAdminOrManager(userId)) {
-            throw new SecurityException("Truy cập bị từ chối: Tài khoản của bạn không có quyền quản lý tài khoản hoặc phân quyền.");
-        }
+        requireAny(userId, "ROLE_ADMIN", "ROLE_MANAGER");
+    }
+
+    /** Quản trị, quản lý hoặc người được cấp đúng quyền của thao tác */
+    public void validatePermission(Long userId, String permission) {
+        requireAny(userId, "ROLE_ADMIN", "ROLE_MANAGER", permission);
+    }
+
+    /** Phân quyền: quản lý phòng khám không được tự ý gán vai trò */
+    public void validateRoleAdministration(Long userId) {
+        requireAny(userId, "ROLE_ADMIN", "ROLE_ASSIGN", "ROLE_MANAGE");
+    }
+
+    /** Xem danh mục vai trò: người phân quyền và người được tạo tài khoản */
+    public void validateRoleCatalogAccess(Long userId) {
+        requireAny(userId, "ROLE_ADMIN", "ROLE_MANAGER", "ROLE_ASSIGN", "ROLE_MANAGE", "USER_CREATE");
+    }
+
+    /**
+     * ID người thao tác để ghi nhật ký và kiểm tra ràng buộc: lấy từ JWT, bỏ qua ID do trình duyệt gửi lên
+     */
+    public Long resolveActorId(Long requestedId) {
+        if (SecurityContextHolder.getContext().getAuthentication() == null) return requestedId;
+        return getVerifiedUser().getId();
     }
 
     /**
@@ -343,6 +362,19 @@ public class AuthService {
         }
         // Keycloak luôn lưu username bằng chữ thường
         return userRepository.findFirstByUsernameIgnoreCase(cleanUsername);
+    }
+
+    /**
+     * Tài khoản nội bộ ứng với JWT đã xác thực của request hiện tại, không dựa vào userId do trình duyệt gửi lên
+     */
+    public User getVerifiedUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwtAuth) {
+            String email = jwtAuth.getToken().getClaimAsString("email");
+            Optional<User> user = findUserForKeycloak(jwtAuth.getName(), email != null && !email.isBlank() ? email.trim() : null);
+            if (user.isPresent() && !Boolean.FALSE.equals(user.get().getIsActive())) return user.get();
+        }
+        throw new SecurityException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.");
     }
 
     /**

@@ -64,7 +64,55 @@ public class StaffSchedulingService {
     @Transactional
     public StaffResponse createStaff(StaffCreateRequest req, Long actorUserId, String ipAddress) {
         authService.validateAdminOrManager(actorUserId);
+        return saveNewStaff(req, actorUserId, ipAddress);
+    }
 
+    /**
+     * Vai trò nội bộ của tài khoản (ưu tiên bác sĩ), null nếu tài khoản chỉ là bệnh nhân.
+     */
+    static String findStaffRole(User user) {
+        Set<String> codes = user.getRoles().stream()
+                .map(r -> r.getCode().toLowerCase())
+                .filter(code -> !"patient".equals(code))
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (codes.contains("doctor")) return "doctor";
+        return codes.stream().findFirst().orElse(null);
+    }
+
+    /**
+     * Nhân viên tự bổ sung hồ sơ khi tài khoản được tạo trước đó chưa có hồ sơ.
+     * Chỉ nhận các thông tin cá nhân; khoa, trạng thái, học vị vẫn do quản lý cập nhật.
+     */
+    @Transactional
+    public StaffResponse createOwnStaffProfile(User user, StaffUpdateRequest req, String ipAddress) {
+        String roleCode = findStaffRole(user);
+        if (roleCode == null) {
+            throw new SecurityException("Chức năng này chỉ dành cho nhân viên phòng khám.");
+        }
+        if ("doctor".equals(roleCode)) {
+            throw new IllegalArgumentException("Hồ sơ bác sĩ cần có khoa và chuyên môn. Vui lòng liên hệ quản trị viên để được tạo hồ sơ.");
+        }
+        String phone = req.phone != null && !req.phone.isBlank() ? req.phone.trim() : null;
+        if (phone != null && !phone.equals(user.getPhone())) {
+            if (userRepository.existsByPhone(phone)) {
+                throw new IllegalArgumentException("Số điện thoại '" + phone + "' đã được sử dụng.");
+            }
+            user.setPhone(phone);
+            userRepository.save(user);
+        }
+        StaffCreateRequest staff = new StaffCreateRequest();
+        staff.userId = user.getId();
+        staff.roleCode = roleCode;
+        staff.fullName = req.fullName;
+        staff.gender = req.gender;
+        staff.dateOfBirth = req.dateOfBirth;
+        staff.idCardNumber = req.idCardNumber;
+        staff.address = req.address;
+        return saveNewStaff(staff, user.getId(), ipAddress);
+    }
+
+    /** Không kiểm tra quyền: nơi gọi phải kiểm tra trước */
+    StaffResponse saveNewStaff(StaffCreateRequest req, Long actorUserId, String ipAddress) {
         if (req.fullName == null || req.fullName.trim().isEmpty()) {
             throw new IllegalArgumentException("Họ tên nhân viên không được để trống.");
         }
@@ -83,11 +131,16 @@ public class StaffSchedulingService {
                 throw new IllegalArgumentException("Tên đăng nhập '" + req.username + "' đã tồn tại trong hệ thống.");
             }
 
+            String email = AccountEmailValidator.normalize(req.email);
+            if (userRepository.findFirstByEmailIgnoreCase(email).isPresent()) {
+                throw new IllegalArgumentException("Email '" + email + "' đã được sử dụng.");
+            }
+
             User newUser = new User();
             newUser.setUsername(req.username.trim());
             String rawPassword = (req.password != null && !req.password.trim().isEmpty()) ? req.password.trim() : "123456";
             newUser.setPasswordHash(passwordEncoder.encode(rawPassword));
-            newUser.setEmail(req.email != null && !req.email.isBlank() ? req.email.trim() : null);
+            newUser.setEmail(email);
             newUser.setPhone(req.phone != null && !req.phone.isBlank() ? req.phone.trim() : null);
             newUser.setIsActive(true);
             newUser.setIsVerified(true);
@@ -143,7 +196,7 @@ public class StaffSchedulingService {
         staff.setFullName(req.fullName.trim());
         staff.setGender(req.gender.toUpperCase());
         staff.setDateOfBirth(req.dateOfBirth);
-        staff.setIdCardNumber(req.idCardNumber != null ? req.idCardNumber.trim() : null);
+        staff.setIdCardNumber(req.idCardNumber != null && !req.idCardNumber.isBlank() ? req.idCardNumber.trim() : null);
         staff.setAddress(req.address != null ? req.address.trim() : null);
         staff.setQualification(req.qualification != null ? req.qualification.trim() : null);
         staff.setHireDate(req.hireDate != null ? req.hireDate : LocalDate.now());
@@ -224,7 +277,14 @@ public class StaffSchedulingService {
         if (staff.getUserId() != null) {
             userRepository.findById(staff.getUserId()).ifPresent(u -> {
                 if (req.phone != null) u.setPhone(req.phone.trim());
-                if (req.email != null) u.setEmail(req.email.trim());
+                // Để trống thì giữ email cũ vì email là khóa ghép với tài khoản Keycloak/Google
+                if (req.email != null && !req.email.isBlank() && !req.email.trim().equalsIgnoreCase(u.getEmail())) {
+                    String email = AccountEmailValidator.normalize(req.email);
+                    if (userRepository.findFirstByEmailIgnoreCase(email).isPresent()) {
+                        throw new IllegalArgumentException("Email '" + email + "' đã được sử dụng.");
+                    }
+                    u.setEmail(email);
+                }
                 userRepository.save(u);
             });
         }

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import { Topbar } from './components/Topbar'
 import { Navbar } from './components/Navbar'
 import { Footer } from './components/Footer'
@@ -37,6 +37,7 @@ function ScrollToTop() {
 
 function AppContent() {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const isLoginRoute = pathname === '/dang-nhap' || pathname === '/login'
   const [modalOpen, setModalOpen] = useState(false)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
@@ -57,6 +58,33 @@ function AppContent() {
     return null
   })
 
+  // Khi tab này chuyển sang tài khoản khác thì về trang làm việc của tài khoản mới, không giữ trang của tài khoản cũ
+  useEffect(() => {
+    if (!currentUser?.id) return
+    const userId = String(currentUser.id)
+    const previousUserId = sessionStorage.getItem('clinic_tab_user_id')
+    sessionStorage.setItem('clinic_tab_user_id', userId)
+    if (previousUserId && previousUserId !== userId) {
+      setProfileOpen(false)
+      setForceProfileOnboarding(false)
+      navigate('/', { replace: true })
+    }
+  }, [currentUser?.id])
+
+  // Đăng nhập hoặc đăng xuất ở tab khác thì tab này cập nhật theo
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== 'clinic_auth_user') return
+      try {
+        setCurrentUser(e.newValue ? JSON.parse(e.newValue) : null)
+      } catch {
+        setCurrentUser(null)
+      }
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
+
   // Tự động kiểm tra và đồng bộ lại phân quyền mới nhất từ Keycloak/MySQL khi người dùng tải lại trang
   useEffect(() => {
     if (!currentUser || !currentUser.id) return
@@ -70,6 +98,14 @@ function AppContent() {
           checkLoginIframe: false,
         })
         .then(async (authenticated) => {
+          const savedToken = localStorage.getItem('clinic_auth_token')
+          if (!authenticated && !savedToken?.startsWith('CLINIC-AUTH-TOKEN-')) {
+            // Phiên Keycloak đã kết thúc (đăng xuất ở nơi khác): không giữ lại tài khoản cũ trên giao diện
+            setCurrentUser(null)
+            localStorage.removeItem('clinic_auth_user')
+            localStorage.removeItem('clinic_auth_token')
+            return
+          }
           if (authenticated && keycloak.tokenParsed) {
             await keycloak.updateToken(9999).catch(() => {})
             const parsed = keycloak.tokenParsed as any
@@ -173,12 +209,18 @@ function AppContent() {
         // Continue logout locally
       }
     }
-    setCurrentUser(null)
     localStorage.removeItem('clinic_auth_user')
     localStorage.removeItem('clinic_auth_token')
     if (keycloak.authenticated) {
-      keycloak.logout({ redirectUri: window.location.origin + '/' })
+      // Rời trang ngay: nếu chuyển qua trang đăng nhập trước, phiên Keycloak cũ sẽ tự đăng nhập lại
+      try {
+        await keycloak.logout({ redirectUri: window.location.origin + '/' })
+        return
+      } catch {
+        // Không gọi được Keycloak: vẫn đăng xuất trên giao diện
+      }
     }
+    setCurrentUser(null)
   }
 
   const isStaff = Boolean(

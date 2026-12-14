@@ -198,6 +198,8 @@ public class AppointmentDtos {
         }
     }
 
+    public record BookingDepartmentDto(Long departmentId, String code, String name, boolean hasDoctor) {}
+
     public static class DoctorOptionDto {
         private Long doctorId;
         private String doctorName;

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { DOCTORS, SERVICES } from '../data/mockData'
 import type { AuthUser } from '../types'
+import { getClinicNow, nextDay, useClinicNow } from '../utils/clinicTime'
+import { fetchBookingDepartments, noDoctorMessage, type BookingDepartment } from '../utils/bookingDepartments'
 
 interface HomePageProps {
   onOpenAppointment: (specialty?: string) => void
@@ -12,16 +14,23 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenAppointment,
   currentUser,
 }) => {
+  const now = useClinicNow()
+  const [lastSlotStart, setLastSlotStart] = useState('')
+  // Đã quá khung giờ cuối cùng của hôm nay thì ngày khám sớm nhất là ngày mai
+  const earliestDate = lastSlotStart && lastSlotStart <= now.time ? nextDay(now.date) : now.date
   const [quickForm, setQuickForm] = useState({
     fullName: '',
     phone: '',
     specialty: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getClinicNow().date,
   })
   const [quickSubmitted, setQuickSubmitted] = useState(false)
+  const [departments, setDepartments] = useState<BookingDepartment[]>([])
+  const noDoctorDepartment = departments.find((d) => d.name === quickForm.specialty && !d.hasDoctor)
 
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (noDoctorDepartment) return
     setQuickSubmitted(true)
     setTimeout(() => {
       setQuickSubmitted(false)
@@ -29,10 +38,33 @@ export const HomePage: React.FC<HomePageProps> = ({
         fullName: '',
         phone: '',
         specialty: '',
-        date: new Date().toISOString().split('T')[0],
+        date: earliestDate,
       })
     }, 3000)
   }
+
+  useEffect(() => {
+    if (!currentUser) return
+    const fetchLastSlot = async () => {
+      try {
+        const res = await fetch('/api/appointments/last-slot')
+        if (res.ok) {
+          const data = await res.json()
+          setLastSlotStart(data.lastSlotStart.slice(0, 5))
+        }
+      } catch (err) {
+        console.error('Lỗi tải khung giờ cuối cùng trong ngày:', err)
+      }
+    }
+    fetchLastSlot()
+    fetchBookingDepartments()
+      .then(setDepartments)
+      .catch((err) => console.error('Lỗi tải danh sách khoa khám:', err))
+  }, [currentUser])
+
+  useEffect(() => {
+    setQuickForm((prev) => (prev.date < earliestDate ? { ...prev, date: earliestDate } : prev))
+  }, [earliestDate])
 
   useEffect(() => {
     if (currentUser) {
@@ -161,13 +193,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                     onChange={(e) => setQuickForm({ ...quickForm, specialty: e.target.value })}
                   >
                     <option value="">Chọn chuyên khoa</option>
-                    <option value="Khoa Nội">Khoa Nội</option>
-                    <option value="Khoa Nhi">Khoa Nhi</option>
-                    <option value="Răng - Hàm - Mặt">Răng - Hàm - Mặt</option>
-                    <option value="Sản - Phụ khoa">Sản - Phụ khoa</option>
-                    <option value="Tai - Mũi - Họng">Tai - Mũi - Họng</option>
-                    <option value="Xét nghiệm">Xét nghiệm & Siêu âm</option>
+                    {departments.map((d) => (
+                      <option key={d.departmentId} value={d.name}>
+                        {d.name}{d.hasDoctor ? '' : ' (chưa có bác sĩ)'}
+                      </option>
+                    ))}
                   </select>
+                  {noDoctorDepartment && (
+                    <div role="alert" style={{ marginTop: '8px', padding: '10px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', color: '#92400e', fontSize: '13.5px' }}>
+                      {noDoctorMessage(noDoctorDepartment.name)}
+                    </div>
+                  )}
                 </div>
 
                 <div className="field">
@@ -175,13 +211,14 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <input
                     id="h_date"
                     type="date"
+                    min={earliestDate}
                     required
                     value={quickForm.date}
                     onChange={(e) => setQuickForm({ ...quickForm, date: e.target.value })}
                   />
                 </div>
 
-                <button className="btn btn-primary" type="submit" style={{ width: '100%', marginTop: '6px' }}>
+                <button className="btn btn-primary" type="submit" disabled={Boolean(noDoctorDepartment)} style={{ width: '100%', marginTop: '6px' }}>
                   Gửi yêu cầu đặt lịch
                 </button>
               </form>

@@ -75,7 +75,7 @@ async function main() {
     },
     {
       name: 'admin-rbac-service',
-      url: `${APP_UPSTREAM}/api/admin`,
+      url: APP_UPSTREAM,
       tags: ['security', 'admin', 'rbac'],
       routes: [
         { name: 'admin-accounts-route', paths: ['/api/admin/accounts'], strip_path: false },
@@ -114,7 +114,7 @@ async function main() {
     },
     {
       name: 'patient-emr-service',
-      url: `${APP_UPSTREAM}/api/patients`,
+      url: APP_UPSTREAM,
       tags: ['clinical', 'emr', 'rbac'],
       routes: [{ name: 'patient-management-route', paths: ['/api/patients', '/api/medical-records'], strip_path: false }],
       aclAllow: ['admin', 'manager', 'doctor', 'nurse', 'receptionist', 'cashier', 'patient'],
@@ -128,7 +128,7 @@ async function main() {
     },
     {
       name: 'staff-scheduling-service',
-      url: `${APP_UPSTREAM}/api/staff-scheduling`,
+      url: APP_UPSTREAM,
       tags: ['hr', 'scheduling', 'rbac'],
       routes: [{ name: 'staff-schedule-route', paths: ['/api/staff-scheduling', '/api/departments'], strip_path: false }],
       aclAllow: ['admin', 'manager', 'doctor', 'nurse', 'pharmacist', 'cashier', 'receptionist'],

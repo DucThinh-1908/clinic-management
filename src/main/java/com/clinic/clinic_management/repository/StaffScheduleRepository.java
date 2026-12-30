@@ -17,5 +17,5 @@ public interface StaffScheduleRepository extends JpaRepository<StaffSchedule, Lo
     Optional<StaffSchedule> findByRoomIdAndShiftIdAndWorkDate(Long roomId, Long shiftId, LocalDate workDate);
     List<StaffSchedule> findByStaffIdAndWorkDate(Long staffId, LocalDate workDate);
     boolean existsByStaffIdAndShiftIdAndWorkDate(Long staffId, Long shiftId, LocalDate workDate);
-    boolean existsByRoomIdAndShiftIdAndWorkDate(Long roomId, Long shiftId, LocalDate workDate);
+    boolean existsByRoomIdAndShiftIdAndWorkDateAndStatusNot(Long roomId, Long shiftId, LocalDate workDate, String status);
 }

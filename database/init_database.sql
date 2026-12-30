@@ -262,7 +262,7 @@ CREATE TABLE leave_swap_requests (
     CONSTRAINT fk_lsr_schedule FOREIGN KEY (schedule_id) REFERENCES staff_schedules(id) ON DELETE SET NULL,
     CONSTRAINT fk_lsr_target_staff FOREIGN KEY (target_staff_id) REFERENCES staff(id) ON DELETE SET NULL,
     CONSTRAINT fk_lsr_target_shift FOREIGN KEY (target_shift_id) REFERENCES work_shifts(id) ON DELETE SET NULL,
-    CONSTRAINT fk_lsr_reviewer FOREIGN KEY (reviewer_id) REFERENCES staff(id) ON DELETE SET NULL
+    CONSTRAINT fk_lsr_reviewer FOREIGN KEY (reviewer_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- Bảng chấm công điểm danh vào ca và ra ca
@@ -273,14 +273,19 @@ CREATE TABLE attendances (
     attendance_date DATE NOT NULL,
     check_in_time TIMESTAMP NULL,
     check_out_time TIMESTAMP NULL,
-    status VARCHAR(30) DEFAULT 'ON_TIME' CHECK (status IN ('ON_TIME', 'LATE', 'EARLY_LEAVE', 'LATE_AND_EARLY_LEAVE', 'ABSENT')),
+    status VARCHAR(30) DEFAULT 'ON_TIME' CHECK (status IN ('ON_TIME', 'LATE', 'EARLY_LEAVE', 'LATE_AND_EARLY_LEAVE', 'ABSENT', 'UNSCHEDULED')),
     notes TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_staff_date UNIQUE (staff_id, attendance_date),
+    adjusted_by BIGINT NULL,
+    adjust_reason VARCHAR(255) NULL,
+    adjusted_at TIMESTAMP NULL,
+    CONSTRAINT uk_att_schedule UNIQUE (schedule_id),
+    CONSTRAINT fk_att_adjuster FOREIGN KEY (adjusted_by) REFERENCES users(id) ON DELETE SET NULL,
     CONSTRAINT fk_att_staff FOREIGN KEY (staff_id) REFERENCES staff(id) ON DELETE CASCADE,
     CONSTRAINT fk_att_schedule FOREIGN KEY (schedule_id) REFERENCES staff_schedules(id) ON DELETE SET NULL
 );
+CREATE UNIQUE INDEX uk_att_unscheduled ON attendances (staff_id, attendance_date) WHERE schedule_id IS NULL;
 
 -- -----------------------------------------------------------------------------
 -- PHẦN 3: BỆNH NHÂN, LỊCH HẸN & TIẾP ĐÓN (PATIENT & RECEPTIONIST)

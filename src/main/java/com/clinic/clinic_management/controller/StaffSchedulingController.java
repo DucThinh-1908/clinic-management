@@ -279,13 +279,22 @@ public class StaffSchedulingController {
     }
 
     @DeleteMapping("/schedules/{id}")
-    public ResponseEntity<?> deleteSchedule(
+    public ResponseEntity<?> cancelSchedule(
             @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean force,
             @RequestParam(required = false) Long actorUserId,
             HttpServletRequest request) {
         try {
-            staffSchedulingService.deleteSchedule(id, authService.resolveActorId(actorUserId), getClientIp(request));
-            return ResponseEntity.ok(Map.of("success", true, "message", "Hủy lịch làm việc thành công."));
+            Long actorId = authService.resolveActorId(actorUserId);
+            authService.validateAdminOrManager(actorId);
+            long appointments = staffSchedulingService.countPendingAppointments(id);
+            if (appointments > 0 && !force) {
+                return ResponseEntity.status(409).body(Map.of("success", false, "needsConfirm", true,
+                        "message", "Bác sĩ còn " + appointments + " lịch hẹn chưa khám trong ca này."));
+            }
+            staffSchedulingService.cancelSchedule(id, actorId, getClientIp(request));
+            return ResponseEntity.ok(Map.of("success", true, "message", appointments == 0 ? "Đã hủy ca làm việc."
+                    : "Đã hủy ca làm việc. Còn " + appointments + " lịch hẹn cần đổi bác sĩ hoặc đổi giờ."));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -345,7 +354,11 @@ public class StaffSchedulingController {
             HttpServletRequest request) {
         try {
             AttendanceResponse res = staffSchedulingService.checkIn(authService.resolveActorId(actorUserId), req, getClientIp(request));
-            String statusText = "ON_TIME".equalsIgnoreCase(res.status) ? "đúng giờ" : "vào ca trễ";
+            String statusText = switch (res.status) {
+                case "UNSCHEDULED" -> "ngoài lịch, bạn chưa được xếp ca";
+                case "LATE" -> res.shiftName + ", trễ " + res.lateMinutes + " phút";
+                default -> res.shiftName + ", đúng giờ";
+            };
             return ResponseEntity.ok(Map.of("success", true, "message", "Điểm danh Check-in thành công (" + statusText + ").", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -360,6 +373,28 @@ public class StaffSchedulingController {
         try {
             AttendanceResponse res = staffSchedulingService.checkOut(authService.resolveActorId(actorUserId), req, getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Điểm danh Check-out kết thúc ca thành công.", "data", res));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/attendance/today")
+    public ResponseEntity<?> getTodayAttendance(@RequestParam(required = false) Long actorUserId) {
+        try {
+            return ResponseEntity.ok(staffSchedulingService.getTodayAttendance(authService.resolveActorId(actorUserId)));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @PutMapping("/attendance/adjust")
+    public ResponseEntity<?> adjustAttendance(
+            @RequestBody AttendanceAdjustRequest req,
+            @RequestParam(required = false) Long actorUserId,
+            HttpServletRequest request) {
+        try {
+            AttendanceResponse res = staffSchedulingService.adjustAttendance(req, authService.resolveActorId(actorUserId), getClientIp(request));
+            return ResponseEntity.ok(Map.of("success", true, "message", "Đã cập nhật công của " + res.staffName + ".", "data", res));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }

@@ -136,8 +136,9 @@ public class AppointmentService {
                     current = current.plusMinutes(30);
                 }
             }
-        } else {
-            // Trường hợp bác sĩ chưa có lịch phân ca cụ thể trong bảng staff_schedules,
+        } else if (schedules.isEmpty()) {
+            // Trường hợp bác sĩ chưa có lịch phân ca cụ thể trong bảng staff_schedules
+            // (mọi ca đều bị hủy thì bác sĩ nghỉ, không có khung giờ nào),
             // sinh các khung giờ hành chính chuẩn để hỗ trợ đặt hẹn
             for (WorkShift shift : getDefaultShifts()) {
                 LocalTime current = shift.getStartTime();
@@ -210,6 +211,20 @@ public class AppointmentService {
      */
     private boolean isPastSlot(LocalDate date, LocalTime time) {
         return !LocalDateTime.of(date, time).isAfter(LocalDateTime.now());
+    }
+
+    /**
+     * Ngày đã phân ca thì chỉ nhận hẹn trong các ca chưa hủy; ngày chưa phân ca thì nhận theo giờ chuẩn
+     */
+    private void requireDoctorOnShift(Long doctorId, LocalDate date, LocalTime time) {
+        List<StaffSchedule> schedules = staffScheduleRepository.findByStaffIdAndWorkDate(doctorId, date);
+        boolean onShift = schedules.isEmpty() || schedules.stream()
+                .filter(s -> !"CANCELLED".equalsIgnoreCase(s.getStatus()))
+                .map(s -> workShiftRepository.findById(s.getShiftId()).orElse(null))
+                .anyMatch(w -> w != null && !time.isBefore(w.getStartTime()) && time.isBefore(w.getEndTime()));
+        if (!onShift) {
+            throw new IllegalArgumentException("Bác sĩ không có ca làm việc vào khung giờ này. Vui lòng chọn khung giờ hoặc bác sĩ khác.");
+        }
     }
 
     /**
@@ -314,6 +329,7 @@ public class AppointmentService {
         if (req.getDoctorId() != null) {
             doctor = staffRepository.findById(req.getDoctorId())
                     .orElseThrow(() -> new IllegalArgumentException("Bác sĩ không tồn tại với ID: " + req.getDoctorId()));
+            requireDoctorOnShift(doctor.getId(), req.getAppointmentDate(), req.getAppointmentTime());
 
             boolean isBooked = appointmentRepository.existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndStatusNotIn(
                     doctor.getId(),
@@ -464,6 +480,9 @@ public class AppointmentService {
         Long targetDoctorId = req.getNewDoctorId() != null ? req.getNewDoctorId() : appointment.getDoctorId();
 
         if (targetDoctorId != null) {
+            if (!isSameTime || !targetDoctorId.equals(appointment.getDoctorId())) {
+                requireDoctorOnShift(targetDoctorId, req.getNewDate(), req.getNewTime());
+            }
             boolean isConflict = appointmentRepository.existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndIdNotAndStatusNotIn(
                     targetDoctorId,
                     req.getNewDate(),

@@ -10,7 +10,9 @@ import java.util.Optional;
 
 @Repository
 public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
-    Optional<Attendance> findByStaffIdAndAttendanceDate(Long staffId, LocalDate attendanceDate);
+    List<Attendance> findByStaffIdAndAttendanceDateOrderByCheckInTimeAsc(Long staffId, LocalDate attendanceDate);
+    Optional<Attendance> findByScheduleId(Long scheduleId);
+    boolean existsByScheduleId(Long scheduleId);
     List<Attendance> findByAttendanceDateBetweenOrderByAttendanceDateDesc(LocalDate startDate, LocalDate endDate);
     List<Attendance> findByStaffIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(Long staffId, LocalDate startDate, LocalDate endDate);
     List<Attendance> findByAttendanceDateOrderByCreatedAtDesc(LocalDate attendanceDate);

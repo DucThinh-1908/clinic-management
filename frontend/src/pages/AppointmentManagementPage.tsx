@@ -1152,7 +1152,9 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
 
                 {bookFormSlots.length === 0 && !loadingBookSlots ? (
                   <p style={{ margin: '6px 0', fontSize: '13.5px', color: '#64748b' }}>
-                    Vui lòng chọn Bác sĩ và Ngày khám để xem danh sách khung giờ trống.
+                    {bookForm.doctorId && bookForm.date
+                      ? 'Bác sĩ không có ca làm việc vào ngày này. Vui lòng chọn ngày hoặc bác sĩ khác.'
+                      : 'Vui lòng chọn Bác sĩ và Ngày khám để xem danh sách khung giờ trống.'}
                   </p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(105px, 1fr))', gap: '8px', marginTop: '6px' }}>

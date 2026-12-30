@@ -7,6 +7,10 @@ const REALM = 'clinic-realm';
 
 // Máy chủ gửi email của Keycloak (dùng cho "Quên mật khẩu"). Chạy local không đặt biến nào thì dùng hộp thư thử Mailpit
 // trong docker-compose.keycloak.yml; trên VPS đặt SMTP_HOST... trong .env.prod, để trống SMTP_HOST thì tắt quên mật khẩu.
+// Tài khoản mẫu: mặc định có tạo (máy phát triển). Production đặt SEED_DEMO_USERS=false để không tạo.
+// Nếu vẫn cần tạo trên máy chủ thật, đặt SEED_USER_PASSWORD: tài khoản mới dùng mật khẩu đó và buộc đổi ở lần đăng nhập đầu.
+const SEED_DEMO_USERS = (process.env.SEED_DEMO_USERS ?? 'true').toLowerCase() !== 'false';
+const SEED_USER_PASSWORD = process.env.SEED_USER_PASSWORD || '';
 const SMTP_HOST = process.env.SMTP_HOST ?? 'mailpit';
 const SMTP_PORT = process.env.SMTP_PORT || (process.env.SMTP_HOST ? '587' : '1025');
 const SMTP_USER = process.env.SMTP_USER || '';
@@ -352,8 +356,19 @@ async function main() {
   }
 
   // 7. Khởi tạo các tài khoản mẫu nếu chưa có
-  console.log('7. Kiểm tra và khởi tạo tài khoản mẫu...');
-  for (const u of DEFAULT_USERS) {
+  // Mật khẩu mẫu nằm trong mã nguồn nên không bao giờ được dùng trên địa chỉ công khai
+  const isPublicSite = APP_URL.startsWith('https://');
+  let usersToSeed = DEFAULT_USERS;
+  if (!SEED_DEMO_USERS) {
+    console.log('7. Bỏ qua tài khoản mẫu (SEED_DEMO_USERS=false).');
+    usersToSeed = [];
+  } else if (isPublicSite && !SEED_USER_PASSWORD) {
+    console.log('7. Bỏ qua tài khoản mẫu: địa chỉ công khai cần SEED_USER_PASSWORD, không dùng mật khẩu mẫu trong mã nguồn.');
+    usersToSeed = [];
+  } else {
+    console.log('7. Kiểm tra và khởi tạo tài khoản mẫu...');
+  }
+  for (const u of usersToSeed) {
     const checkRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/users?username=${encodeURIComponent(u.username)}&exact=true`, {
       headers: authHeaders,
     });
@@ -370,7 +385,7 @@ async function main() {
           lastName: u.lastName,
           enabled: true,
           emailVerified: true,
-          credentials: [{ type: 'password', value: u.password, temporary: false }],
+          credentials: [{ type: 'password', value: SEED_USER_PASSWORD || u.password, temporary: Boolean(SEED_USER_PASSWORD) }],
         }),
       });
       if (createUserRes.ok || createUserRes.status === 201) {

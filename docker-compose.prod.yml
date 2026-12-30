@@ -197,6 +197,13 @@ services:
       KEYCLOAK_INTERNAL_URL: http://clinic-keycloak:8080
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      # Máy chủ gửi email của ứng dụng (hóa đơn, nhắc lịch); để trống SMTP_HOST thì ứng dụng không gửi thư
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-starttls}
       KAFKA_BOOTSTRAP_SERVERS: clinic-kafka:9092
       JPA_SHOW_SQL: "false"
     depends_on:

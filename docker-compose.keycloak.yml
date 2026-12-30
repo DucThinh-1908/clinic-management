@@ -40,6 +40,8 @@ services:
     container_name: clinic-mailpit
     ports:
       - "8025:8025"
+      # Cổng SMTP để ứng dụng chạy ngoài Docker gửi thư thử vào hộp thư này (chỉ mở cho máy này)
+      - "127.0.0.1:1025:1025"
 
   vault:
     image: hashicorp/vault:1.15

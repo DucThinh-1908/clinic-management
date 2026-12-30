@@ -23,6 +23,7 @@ public class BillingService {
     private final PaymentRepository paymentRepository;
     private final MedicalRecordRepository medicalRecordRepository;
     private final PatientRepository patientRepository;
+    private final MailService mailService;
     private final StaffRepository staffRepository;
     private final DoctorProfileRepository doctorProfileRepository;
     private final PrescriptionRepository prescriptionRepository;
@@ -31,6 +32,7 @@ public class BillingService {
     private final LabResultRepository labResultRepository;
     private final ClinicalServiceRepository clinicalServiceRepository;
     private final ServiceCategoryRepository serviceCategoryRepository;
+    private final MedicineRepository medicineRepository;
 
     public BillingService(
             InvoiceRepository invoiceRepository,
@@ -38,6 +40,7 @@ public class BillingService {
             PaymentRepository paymentRepository,
             MedicalRecordRepository medicalRecordRepository,
             PatientRepository patientRepository,
+            MailService mailService,
             StaffRepository staffRepository,
             DoctorProfileRepository doctorProfileRepository,
             PrescriptionRepository prescriptionRepository,
@@ -45,13 +48,16 @@ public class BillingService {
             LabOrderRepository labOrderRepository,
             LabResultRepository labResultRepository,
             ClinicalServiceRepository clinicalServiceRepository,
-            ServiceCategoryRepository serviceCategoryRepository
+            ServiceCategoryRepository serviceCategoryRepository,
+            MedicineRepository medicineRepository
     ) {
+        this.medicineRepository = medicineRepository;
         this.invoiceRepository = invoiceRepository;
         this.invoiceItemRepository = invoiceItemRepository;
         this.paymentRepository = paymentRepository;
         this.medicalRecordRepository = medicalRecordRepository;
         this.patientRepository = patientRepository;
+        this.mailService = mailService;
         this.staffRepository = staffRepository;
         this.doctorProfileRepository = doctorProfileRepository;
         this.prescriptionRepository = prescriptionRepository;
@@ -60,6 +66,26 @@ public class BillingService {
         this.labResultRepository = labResultRepository;
         this.clinicalServiceRepository = clinicalServiceRepository;
         this.serviceCategoryRepository = serviceCategoryRepository;
+    }
+
+    /**
+     * Hóa đơn được lập tự động ngay khi khám xong, có thể trước lúc bác sĩ kê đơn hay chỉ định thêm.
+     * Gọi hàm này sau khi đơn thuốc của phiên khám thay đổi để hóa đơn CHƯA THANH TOÁN tính lại đủ các khoản;
+     * hóa đơn đã thanh toán, đã hủy hoặc chưa có thì không đụng tới.
+     */
+    public void refreshUnpaidInvoiceForRecord(Long medicalRecordId) {
+        if (medicalRecordId == null) {
+            return;
+        }
+        invoiceRepository.findFirstByMedicalRecordIdOrderByCreatedAtDesc(medicalRecordId)
+                .filter(inv -> "UNPAID".equalsIgnoreCase(inv.getStatus()))
+                .ifPresent(inv -> {
+                    CreateInvoiceRequest req = new CreateInvoiceRequest();
+                    req.setMedicalRecordId(medicalRecordId);
+                    req.setNote(inv.getNote());
+                    req.setDiscountAmount(inv.getDiscountAmount());
+                    createInvoiceFromMedicalRecord(req);
+                });
     }
 
     // =========================================================================
@@ -148,13 +174,19 @@ public class BillingService {
         // 3. Khoản mục tiền thuốc (Đơn thuốc bác sĩ kê)
         List<Prescription> prescriptions = prescriptionRepository.findByMedicalRecordId(record.getId());
         for (Prescription p : prescriptions) {
+            if ("CANCELLED".equalsIgnoreCase(p.getStatus())) {
+                continue;
+            }
             List<PrescriptionItem> pItems = prescriptionItemRepository.findByPrescriptionId(p.getId());
             for (PrescriptionItem pi : pItems) {
                 InvoiceItem medItem = new InvoiceItem();
                 medItem.setInvoiceId(savedInvoice.getId());
                 medItem.setItemType("MEDICINE");
                 medItem.setReferenceId(pi.getMedicineId());
-                medItem.setItemName("Thuốc: " + (pi.getInstructions() != null && !pi.getInstructions().isEmpty() ? pi.getInstructions() : "Đơn thuốc"));
+                String medName = medicineRepository.findById(pi.getMedicineId())
+                        .map(m -> m.getBrandName() + (m.getUnit() != null && !m.getUnit().isBlank() ? " (" + m.getUnit() + ")" : ""))
+                        .orElse("Thuốc theo đơn " + p.getPrescriptionCode());
+                medItem.setItemName("Thuốc: " + medName);
                 medItem.setUnitPrice(pi.getUnitPrice());
                 medItem.setQuantity(pi.getQuantity());
                 medItem.setSubtotal(pi.getTotalAmount());
@@ -385,11 +417,84 @@ public class BillingService {
         return dto;
     }
 
-    public boolean sendInvoiceEmail(Long invoiceId, String recipientEmail) {
+    /**
+     * Gửi hóa đơn qua email. Không nhập địa chỉ thì dùng email trong hồ sơ bệnh nhân.
+     * Trả về địa chỉ đã gửi; ném lỗi khi không gửi được để màn hình thu ngân báo đúng.
+     */
+    @Transactional(readOnly = true)
+    public String sendInvoiceEmail(Long invoiceId, String recipientEmail) {
         Invoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hóa đơn ID: " + invoiceId));
-        // Giả lập ghi nhận gửi hóa đơn điện tử thành công qua email bệnh nhân
-        return true;
+        if ("CANCELLED".equalsIgnoreCase(invoice.getStatus())) {
+            throw new IllegalArgumentException("Hóa đơn đã hủy, không gửi cho bệnh nhân");
+        }
+        String to = recipientEmail != null ? recipientEmail.trim() : "";
+        if (to.isEmpty()) {
+            to = patientRepository.findById(invoice.getPatientId())
+                    .map(Patient::getEmail).map(String::trim).orElse("");
+        }
+        if (to.isEmpty()) {
+            throw new IllegalArgumentException("Hồ sơ bệnh nhân chưa có email. Vui lòng nhập địa chỉ email nhận hóa đơn.");
+        }
+        if (!MailService.isValidEmail(to)) {
+            throw new IllegalArgumentException("Địa chỉ email không hợp lệ: " + to);
+        }
+        if (!mailService.isConfigured()) {
+            throw new IllegalStateException("Hệ thống chưa được cấu hình máy chủ gửi email nên chưa gửi được hóa đơn.");
+        }
+        InvoicePrintDto data = getInvoicePrintData(invoiceId);
+        mailService.send(to, "Hóa đơn viện phí " + data.getInvoiceCode() + " - CarePlus Clinic", buildInvoiceEmail(data));
+        return to;
+    }
+
+    private String buildInvoiceEmail(InvoicePrintDto d) {
+        String cell = "padding:7px 8px;border-bottom:1px solid #e5e7eb;";
+        StringBuilder rows = new StringBuilder();
+        for (InvoiceItemDto it : d.getItems()) {
+            rows.append("<tr><td style=\"").append(cell).append("\">").append(MailService.escape(it.getItemName())).append("</td>")
+                    .append("<td style=\"").append(cell).append("text-align:center\">").append(it.getQuantity()).append("</td>")
+                    .append("<td style=\"").append(cell).append("text-align:right\">").append(money(it.getUnitPrice())).append("</td>")
+                    .append("<td style=\"").append(cell).append("text-align:right\">").append(money(it.getSubtotal())).append("</td></tr>");
+        }
+        StringBuilder b = new StringBuilder();
+        b.append("<p>Kính gửi ").append(MailService.escape(d.getPatientName() != null ? d.getPatientName() : "Quý khách")).append(",</p>")
+                .append("<p>CarePlus Clinic gửi quý khách hóa đơn viện phí <strong>").append(MailService.escape(d.getInvoiceCode()))
+                .append("</strong> (").append(MailService.escape(d.getPaymentStatus())).append(").</p>")
+                .append("<table style=\"width:100%;border-collapse:collapse;font-size:13px\">")
+                .append("<tr style=\"background:#f3f4f6\"><th style=\"").append(cell).append("text-align:left\">Nội dung</th>")
+                .append("<th style=\"").append(cell).append("\">SL</th>")
+                .append("<th style=\"").append(cell).append("text-align:right\">Đơn giá</th>")
+                .append("<th style=\"").append(cell).append("text-align:right\">Thành tiền</th></tr>")
+                .append(rows).append("</table>")
+                .append("<table style=\"margin:14px 0 0 auto;font-size:13px\">");
+        summaryRow(b, "Tiền dịch vụ", d.getTotalServiceAmount(), false);
+        summaryRow(b, "Tiền thuốc", d.getTotalMedicineAmount(), false);
+        if (d.getDiscountAmount() != null && d.getDiscountAmount().signum() > 0) {
+            summaryRow(b, "Giảm trừ", d.getDiscountAmount(), false);
+        }
+        if (d.getInsurancePaidAmount() != null && d.getInsurancePaidAmount().signum() > 0) {
+            summaryRow(b, "BHYT chi trả", d.getInsurancePaidAmount(), false);
+        }
+        summaryRow(b, "Bệnh nhân thanh toán", d.getFinalAmount(), true);
+        b.append("</table>");
+        if (d.getAmountInWords() != null && !d.getAmountInWords().isBlank()) {
+            b.append("<p style=\"font-size:13px\">Bằng chữ: <em>").append(MailService.escape(d.getAmountInWords())).append("</em></p>");
+        }
+        b.append("<p style=\"font-size:13px\">Hình thức thanh toán: ").append(MailService.escape(d.getPaymentMethod())).append("</p>")
+                .append("<p style=\"font-size:13px;color:#6b7280\">").append(MailService.escape(d.getClinicName())).append("<br>")
+                .append(MailService.escape(d.getClinicAddress())).append("<br>Điện thoại: ")
+                .append(MailService.escape(d.getClinicPhone())).append("</p>");
+        return MailService.layout("Hóa đơn viện phí " + d.getInvoiceCode(), b.toString());
+    }
+
+    private static void summaryRow(StringBuilder b, String label, BigDecimal amount, boolean bold) {
+        String style = "padding:3px 0 3px 24px;text-align:right;" + (bold ? "font-weight:bold;" : "");
+        b.append("<tr><td style=\"padding:3px 0;").append(bold ? "font-weight:bold;" : "").append("\">").append(label).append("</td>")
+                .append("<td style=\"").append(style).append("\">").append(money(amount)).append("</td></tr>");
+    }
+
+    private static String money(BigDecimal amount) {
+        return String.format("%,d", (amount != null ? amount : BigDecimal.ZERO).longValue()).replace(',', '.') + " đ";
     }
 
     // =========================================================================

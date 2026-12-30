@@ -7,6 +7,7 @@ import type {
   DoctorSlotItem,
   AppointmentReminderItem,
 } from '../types'
+import { WebRequestsPanel } from '../components/WebRequestsPanel'
 import { formatDateVi, getClinicNow, isDayOver, isSlotBookable, isSlotPast, nextDay, PAST_SLOT_BACKGROUND, useClinicNow } from '../utils/clinicTime'
 
 interface AppointmentManagementPageProps {
@@ -34,7 +35,8 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
       currentUser.roles.some((r) => r.toLowerCase() === 'receptionist' || r.toLowerCase() === 'admin' || r.toLowerCase() === 'manager')
   )
 
-  const [activeTab, setActiveTab] = useState<'daily' | 'book' | 'slots' | 'my'>('daily')
+  const [activeTab, setActiveTab] = useState<'daily' | 'book' | 'slots' | 'my' | 'requests'>('daily')
+  const [newRequestCount, setNewRequestCount] = useState(0)
 
   // Bộ lọc danh sách (UC-LH07)
   const [filterDate, setFilterDate] = useState(() => getClinicNow().date)
@@ -410,13 +412,15 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
 
   // Mở modal gửi nhắc nhở (UC-LH06)
   const openReminderModal = async (app: AppointmentItem) => {
-    const defaultRecipient = app.patientPhone || app.patientEmail || ''
+    // Mặc định gửi email khi hồ sơ có địa chỉ, vì kênh SMS chưa kết nối dịch vụ
+    const defaultType: 'SMS' | 'EMAIL' = app.patientEmail ? 'EMAIL' : 'SMS'
+    const defaultRecipient = app.patientEmail || app.patientPhone || ''
     const defaultContent = `Kính gửi ${app.patientName}, phòng khám CarePlus xin nhắc quý khách có lịch hẹn khám ${app.appointmentCode} vào lúc ${app.appointmentTime.slice(0, 5)} ngày ${app.appointmentDate} cùng Bác sĩ ${app.doctorName || 'chuyên khoa'}. Quý khách vui lòng đến trước 15 phút để chuẩn bị tiếp đón.`
 
     setReminderModal({
       isOpen: true,
       appointment: app,
-      reminderType: 'SMS',
+      reminderType: defaultType,
       recipient: defaultRecipient,
       title: 'Nhắc nhở lịch hẹn khám bệnh CarePlus Clinic',
       content: defaultContent,
@@ -454,7 +458,19 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
         }),
       })
       const data = await res.json()
-      if (res.ok) {
+      if (res.ok && data.status && data.status !== 'SENT') {
+        setActionMessage({
+          type: 'error',
+          text:
+            data.status === 'FAILED'
+              ? `Gửi email tới ${data.recipient} thất bại. Vui lòng kiểm tra địa chỉ và thử lại.`
+              : data.reminderType === 'SMS'
+                ? 'Chưa gửi: hệ thống chưa kết nối dịch vụ nhắn tin SMS. Hãy chọn gửi qua Email.'
+                : 'Chưa gửi: hệ thống chưa được cấu hình máy chủ gửi email.',
+        })
+        setReminderModal(prev => ({ ...prev, isOpen: false }))
+        fetchAppointments()
+      } else if (res.ok) {
         setActionMessage({
           type: 'success',
           text: `Đã gửi thông báo nhắc lịch hẹn qua ${data.reminderType} tới ${data.recipient} thành công.`,
@@ -716,6 +732,25 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
             >
               Khung giờ trống bác sĩ
             </button>
+
+            {isReceptionist && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('requests')}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: activeTab === 'requests' ? 'var(--primary)' : 'transparent',
+                  color: activeTab === 'requests' ? '#ffffff' : '#475569',
+                  fontWeight: 600,
+                  fontSize: '13.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                Yêu cầu từ website{newRequestCount > 0 ? ` (${newRequestCount})` : ''}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1224,6 +1259,8 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
         )}
 
         {/* TAB 3: TRA CỨU KHUNG GIỜ TRỐNG CỦA BÁC SĨ (UC-LH01) */}
+        {activeTab === 'requests' && isReceptionist && <WebRequestsPanel onNewCount={setNewRequestCount} />}
+
         {activeTab === 'slots' && (
           <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 4px rgba(0,0,0,0.03)' }}>
             <div style={{ marginBottom: '20px' }}>
@@ -1549,8 +1586,8 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                       setReminderModal(prev => ({ ...prev, reminderType: t, recipient: rec }))
                     }}
                   >
-                    <option value="SMS">Tin nhắn SMS</option>
                     <option value="EMAIL">Thư điện tử Email</option>
+                    <option value="SMS">Tin nhắn SMS (chưa kết nối dịch vụ)</option>
                   </select>
                 </div>
 
@@ -1599,7 +1636,12 @@ export const AppointmentManagementPage: React.FC<AppointmentManagementPageProps>
                     {reminderModal.history.map(h => (
                       <div key={h.id} style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: '6px', fontSize: '12px', border: '1px solid #e2e8f0' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b' }}>
-                          <span><strong>{h.reminderType}</strong> tới {h.recipient}</span>
+                          <span>
+                            <strong>{h.reminderType}</strong> tới {h.recipient}{' · '}
+                            <strong style={{ color: h.status === 'SENT' ? '#15803d' : h.status === 'FAILED' ? '#b91c1c' : '#92400e' }}>
+                              {h.status === 'SENT' ? 'Đã gửi' : h.status === 'FAILED' ? 'Gửi lỗi' : 'Chưa gửi'}
+                            </strong>
+                          </span>
                           <span>{h.sentAt ? new Date(h.sentAt).toLocaleString('vi-VN') : ''}</span>
                         </div>
                         <div style={{ color: '#334155', marginTop: '2px' }}>{h.content}</div>

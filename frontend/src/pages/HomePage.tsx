@@ -28,9 +28,38 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [departments, setDepartments] = useState<BookingDepartment[]>([])
   const noDoctorDepartment = departments.find((d) => d.name === quickForm.specialty && !d.hasDoctor)
 
-  const handleQuickSubmit = (e: React.FormEvent) => {
+  const [quickSending, setQuickSending] = useState(false)
+  const [quickError, setQuickError] = useState('')
+
+  const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (noDoctorDepartment) return
+    if (noDoctorDepartment || quickSending) return
+    setQuickSending(true)
+    setQuickError('')
+    try {
+      const res = await fetch('/api/public/contact-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestType: 'BOOKING',
+          fullName: quickForm.fullName,
+          phone: quickForm.phone,
+          email: currentUser?.email || '',
+          specialty: quickForm.specialty,
+          preferredDate: quickForm.date,
+        }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        setQuickError(data?.message || 'Chưa gửi được yêu cầu. Vui lòng thử lại.')
+        return
+      }
+    } catch {
+      setQuickError('Không kết nối được máy chủ. Vui lòng thử lại.')
+      return
+    } finally {
+      setQuickSending(false)
+    }
     setQuickSubmitted(true)
     setTimeout(() => {
       setQuickSubmitted(false)
@@ -218,7 +247,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                   />
                 </div>
 
-                <button className="btn btn-primary" type="submit" disabled={Boolean(noDoctorDepartment)} style={{ width: '100%', marginTop: '6px' }}>
+                {quickError && (
+                  <div style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '13px', marginBottom: '8px' }}>
+                    {quickError}
+                  </div>
+                )}
+                <button className="btn btn-primary" type="submit" disabled={Boolean(noDoctorDepartment) || quickSending} style={{ width: '100%', marginTop: '6px' }}>
                   Gửi yêu cầu đặt lịch
                 </button>
               </form>

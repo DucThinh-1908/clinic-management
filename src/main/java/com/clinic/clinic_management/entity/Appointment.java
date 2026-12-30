@@ -55,6 +55,10 @@ public class Appointment {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    /** Thời điểm hệ thống đã tự nhắc lịch hẹn này; để trống là chưa nhắc */
+    @Column(name = "reminded_at")
+    private LocalDateTime remindedAt;
+
     public Appointment() {
     }
 
@@ -193,5 +197,13 @@ public class Appointment {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public LocalDateTime getRemindedAt() {
+        return remindedAt;
+    }
+
+    public void setRemindedAt(LocalDateTime remindedAt) {
+        this.remindedAt = remindedAt;
     }
 }

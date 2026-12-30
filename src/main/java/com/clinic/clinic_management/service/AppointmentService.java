@@ -32,6 +32,7 @@ public class AppointmentService {
     private final ClinicRoomRepository clinicRoomRepository;
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
+    private final MailService mailService;
 
     @Autowired
     private final AuthService authService;
@@ -48,9 +49,11 @@ public class AppointmentService {
             ClinicRoomRepository clinicRoomRepository,
             UserRepository userRepository,
             AuditLogRepository auditLogRepository,
-            AuthService authService
+            AuthService authService,
+            MailService mailService
     ) {
         this.authService = authService;
+        this.mailService = mailService;
         this.appointmentRepository = appointmentRepository;
         this.reminderRepository = reminderRepository;
         this.patientRepository = patientRepository;
@@ -394,10 +397,7 @@ public class AppointmentService {
                 channelDesc
         );
 
-        createReminderRecord(saved.getId(), "SMS", patient.getPhone(), "Thông báo đặt lịch khám", smsContent);
-        if (patient.getEmail() != null && !patient.getEmail().isBlank()) {
-            createReminderRecord(saved.getId(), "EMAIL", patient.getEmail(), "Xác nhận lịch hẹn khám " + saved.getAppointmentCode(), smsContent);
-        }
+        notifyPatient(saved.getId(), patient, "Xác nhận đặt lịch khám " + saved.getAppointmentCode(), smsContent);
 
         logAudit(actorUserId, "BOOK_APPOINTMENT", "APPOINTMENT", saved.getId(),
                 "Đặt lịch hẹn mã: " + saved.getAppointmentCode() + " cho BN: " + patient.getFullName());
@@ -439,7 +439,7 @@ public class AppointmentService {
                     saved.getAppointmentTime(),
                     saved.getAppointmentDate()
             );
-            createReminderRecord(saved.getId(), "SMS", patient.getPhone(), "Lịch hẹn đã được xác nhận", content);
+            notifyPatient(saved.getId(), patient, "Lịch hẹn đã được xác nhận", content);
         }
 
         logAudit(actorUserId, "CONFIRM_APPOINTMENT", "APPOINTMENT", saved.getId(), "Xác nhận lịch hẹn: " + saved.getAppointmentCode());
@@ -500,6 +500,8 @@ public class AppointmentService {
 
         appointment.setAppointmentDate(req.getNewDate());
         appointment.setAppointmentTime(req.getNewTime());
+        // Giờ khám đã đổi nên lịch này cần được nhắc lại
+        appointment.setRemindedAt(null);
         if (req.getNewDoctorId() != null) {
             appointment.setDoctorId(req.getNewDoctorId());
         }
@@ -523,7 +525,7 @@ public class AppointmentService {
                     saved.getAppointmentDate(),
                     reasonStr
             );
-            createReminderRecord(saved.getId(), "SMS", patient.getPhone(), "Thông báo dời lịch hẹn khám", content);
+            notifyPatient(saved.getId(), patient, "Thông báo dời lịch hẹn khám", content);
         }
 
         logAudit(actorUserId, "RESCHEDULE_APPOINTMENT", "APPOINTMENT", saved.getId(), logChange);
@@ -562,7 +564,7 @@ public class AppointmentService {
                     saved.getAppointmentDate(),
                     reason
             );
-            createReminderRecord(saved.getId(), "SMS", patient.getPhone(), "Xác nhận hủy lịch hẹn khám", content);
+            notifyPatient(saved.getId(), patient, "Xác nhận hủy lịch hẹn khám", content);
         }
 
         logAudit(actorUserId, "CANCEL_APPOINTMENT", "APPOINTMENT", saved.getId(), "Hủy lịch hẹn: " + saved.getAppointmentCode() + ". Lý do: " + reason);
@@ -737,7 +739,7 @@ public class AppointmentService {
                     saved.getAppointmentDate(),
                     rawReason
             );
-            createReminderRecord(saved.getId(), "SMS", patient.getPhone(), "Thông báo hủy lịch hẹn do vắng mặt", content);
+            notifyPatient(saved.getId(), patient, "Thông báo hủy lịch hẹn do vắng mặt", content);
         }
 
         logAudit(actorUserId, "MARK_NO_SHOW", "APPOINTMENT", saved.getId(),
@@ -815,9 +817,78 @@ public class AppointmentService {
         reminder.setRecipient(recipient != null ? recipient : "");
         reminder.setTitle(title);
         reminder.setContent(content);
-        reminder.setStatus("SENT");
+        reminder.setStatus(deliver(reminderType, recipient, title, content));
         reminder.setSentAt(LocalDateTime.now());
         return reminderRepository.save(reminder);
+    }
+
+    /**
+     * Gửi thông báo đi thật và trả về kết quả: SENT, FAILED hoặc SKIPPED.
+     * Chưa kết nối dịch vụ nhắn SMS nên kênh SMS luôn là SKIPPED; email là SKIPPED khi chưa cấu hình máy chủ thư.
+     * Gửi lỗi không làm hỏng thao tác đặt/đổi/hủy lịch.
+     */
+    private String deliver(String reminderType, String recipient, String title, String content) {
+        if (!"EMAIL".equalsIgnoreCase(reminderType) || !mailService.isConfigured()) {
+            return "SKIPPED";
+        }
+        try {
+            String body = "<p style=\"line-height:1.6\">" + MailService.escape(content).replace("\n", "<br>") + "</p>";
+            mailService.send(recipient, title + " - CarePlus Clinic", MailService.layout(title, body));
+            return "SENT";
+        } catch (RuntimeException e) {
+            System.err.println("Gửi email thông báo lịch hẹn thất bại: " + e.getMessage());
+            return "FAILED";
+        }
+    }
+
+    /** Thông báo cho bệnh nhân về lịch hẹn: ghi nhận kênh SMS và gửi email nếu hồ sơ có địa chỉ. */
+    private void notifyPatient(Long appointmentId, Patient patient, String title, String content) {
+        createReminderRecord(appointmentId, "SMS", patient.getPhone(), title, content);
+        if (patient.getEmail() != null && !patient.getEmail().isBlank()) {
+            createReminderRecord(appointmentId, "EMAIL", patient.getEmail().trim(), title, content);
+        }
+    }
+
+    /**
+     * Tự nhắc qua email các lịch hẹn sắp tới giờ khám (trong vòng hoursBefore giờ) mà chưa được nhắc.
+     * Lịch đặt sát giờ, khi cửa sổ nhắc đã mở, không nhắc nữa vì bệnh nhân vừa nhận thư xác nhận.
+     * Trả về số lịch hẹn đã xử lý.
+     */
+    @Transactional
+    public int sendDueReminders(int hoursBefore) {
+        if (!mailService.isConfigured()) {
+            return 0;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime until = now.plusHours(hoursBefore);
+        List<Appointment> candidates = appointmentRepository.findByAppointmentDateBetweenAndStatusInAndRemindedAtIsNull(
+                now.toLocalDate(), until.toLocalDate(), List.of("PENDING", "CONFIRMED"));
+        int handled = 0;
+        for (Appointment a : candidates) {
+            LocalDateTime start = LocalDateTime.of(a.getAppointmentDate(), a.getAppointmentTime());
+            if (!start.isAfter(now) || start.isAfter(until)) {
+                continue;
+            }
+            if (a.getCreatedAt() != null && a.getCreatedAt().isAfter(start.minusHours(hoursBefore))) {
+                continue;
+            }
+            Patient patient = patientRepository.findById(a.getPatientId()).orElse(null);
+            if (patient == null) {
+                continue;
+            }
+            String content = String.format(
+                    "Kính gửi %s, quý khách có lịch hẹn khám mã %s vào lúc %s ngày %s tại CarePlus Clinic. "
+                            + "Vui lòng đến trước 15 phút để làm thủ tục tiếp đón. Nếu không thể đến, quý khách vui lòng hủy hoặc đổi lịch trước giờ hẹn.",
+                    patient.getFullName(),
+                    a.getAppointmentCode(),
+                    a.getAppointmentTime().format(DateTimeFormatter.ofPattern("HH:mm")),
+                    a.getAppointmentDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+            notifyPatient(a.getId(), patient, "Nhắc lịch hẹn khám " + a.getAppointmentCode(), content);
+            a.setRemindedAt(now);
+            appointmentRepository.save(a);
+            handled++;
+        }
+        return handled;
     }
 
     private AppointmentResponse mapToResponse(Appointment a) {

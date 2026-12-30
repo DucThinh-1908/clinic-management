@@ -309,6 +309,24 @@ export interface DoctorOptionItem {
   shiftsToday: string[]
 }
 
+export interface WebRequestItem {
+  id: number
+  requestType: 'CONTACT' | 'BOOKING'
+  fullName: string
+  phone: string
+  email?: string | null
+  subject?: string | null
+  branch?: string | null
+  specialty?: string | null
+  preferredDate?: string | null
+  message?: string | null
+  status: 'NEW' | 'IN_PROGRESS' | 'DONE'
+  handledByName?: string | null
+  handleNote?: string | null
+  handledAt?: string | null
+  createdAt: string
+}
+
 export interface AppointmentReminderItem {
   id: number
   appointmentId: number

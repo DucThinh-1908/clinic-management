@@ -1,0 +1,17 @@
+# Cấu hình gửi email của ứng dụng ở máy lập trình (hóa đơn, nhắc lịch).
+# Chép tệp này thành mail.local.properties (tệp đó không đưa lên git) rồi điền giá trị.
+# Ứng dụng đọc tệp khi khởi động, nên sửa xong phải chạy lại ứng dụng.
+
+# Gmail: bật Xác minh 2 bước rồi tạo "mật khẩu ứng dụng" tại https://myaccount.google.com/apppasswords
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_ENCRYPTION=starttls
+SMTP_USER=dia-chi-cua-ban@gmail.com
+SMTP_FROM=dia-chi-cua-ban@gmail.com
+SMTP_PASSWORD=
+
+# Hộp thư thử Mailpit (docker compose -f docker-compose.keycloak.yml up -d mailpit, xem thư tại http://localhost:8025):
+# SMTP_HOST=localhost
+# SMTP_PORT=1025
+# SMTP_ENCRYPTION=none
+# SMTP_FROM=no-reply@careplusclinic.vn

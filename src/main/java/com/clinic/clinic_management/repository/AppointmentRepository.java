@@ -82,5 +82,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long>,
 
     long countByAppointmentDateBetween(LocalDate start, LocalDate end);
 
+    /** Lịch hẹn còn hiệu lực trong khoảng ngày mà hệ thống chưa tự nhắc */
+    List<Appointment> findByAppointmentDateBetweenAndStatusInAndRemindedAtIsNull(LocalDate start, LocalDate end, Collection<String> statuses);
+
     long countByAppointmentDateBetweenAndStatus(LocalDate start, LocalDate end, String status);
 }

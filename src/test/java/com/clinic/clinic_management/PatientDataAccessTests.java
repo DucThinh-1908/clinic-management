@@ -341,4 +341,22 @@ class PatientDataAccessTests {
 		expect(200, "GET", "/api/admin/accounts", "truycap_admin@testclinic.vn|admin");
 		expect(200, "GET", "/api/admin/accounts", "truycap_manager@testclinic.vn|manager");
 	}
+
+	@Test
+	void websiteRequestsArePublicToSendAndStaffOnlyToRead() throws Exception {
+		String valid = "{\"requestType\":\"CONTACT\",\"fullName\":\"Khach Thu\",\"phone\":\"0912345678\",\"message\":\"Can tu van\"}";
+		expect(200, "POST", "/api/public/contact-requests", null, valid);
+		expect(200, "POST", "/api/public/contact-requests", PATIENT_A, valid);
+		// So dien thoai sai, thieu noi dung, dat lich thieu ngay kham
+		expect(400, "POST", "/api/public/contact-requests", null, "{\"fullName\":\"Khach Thu\",\"phone\":\"abc\",\"message\":\"x\"}");
+		expect(400, "POST", "/api/public/contact-requests", null, "{\"fullName\":\"Khach Thu\",\"phone\":\"0912345678\"}");
+		expect(400, "POST", "/api/public/contact-requests", null, "{\"requestType\":\"BOOKING\",\"fullName\":\"Khach Thu\",\"phone\":\"0912345678\"}");
+
+		expect(401, "GET", "/api/contact-requests", null);
+		expect(403, "GET", "/api/contact-requests", PATIENT_A);
+		expect(403, "GET", "/api/contact-requests/new-count", "truycap_doctor@testclinic.vn|doctor");
+		expect(403, "PUT", "/api/contact-requests/1", PATIENT_A, "{\"status\":\"DONE\"}");
+		expect(200, "GET", "/api/contact-requests", "truycap_admin@testclinic.vn|admin");
+		expect(200, "GET", "/api/contact-requests/new-count", "truycap_manager@testclinic.vn|manager");
+	}
 }

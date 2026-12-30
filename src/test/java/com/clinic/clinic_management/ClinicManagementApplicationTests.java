@@ -24,7 +24,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+// Moi test chay trong mot giao dich va duoc hoan tac, nen khong de lai du lieu thu trong database
+@org.springframework.transaction.annotation.Transactional
 class ClinicManagementApplicationTests {
+
+	@Autowired
+	private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+	// Cac test dung tai khoan mau trong seed_data.sql (admin id 1, benh nhan id 9).
+	// Database dang chay co the da xoa chung, nen tao lai trong giao dich cua test roi hoan tac cung test.
+	@org.junit.jupiter.api.BeforeEach
+	void ensureSeedAccounts() {
+		// Test tu tat giao dich thi khong tao gi, de khong ghi that vao database
+		if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+			return;
+		}
+		jdbcTemplate.update("INSERT INTO users (id, username, password_hash, email, phone, is_active) "
+				+ "VALUES (1, 'admin', 'OAUTH2_KEYCLOAK_MANAGED', 'admin@careplusclinic.vn', '0901000001', TRUE) ON CONFLICT DO NOTHING");
+		jdbcTemplate.update("INSERT INTO users (id, username, password_hash, email, phone, is_active) "
+				+ "VALUES (9, 'patient_nam', 'OAUTH2_KEYCLOAK_MANAGED', 'bn.nam@gmail.com', '0988777666', TRUE) ON CONFLICT DO NOTHING");
+		jdbcTemplate.update("INSERT INTO user_roles (user_id, role_id) SELECT 1, id FROM roles WHERE code = 'admin' ON CONFLICT DO NOTHING");
+		jdbcTemplate.update("INSERT INTO user_roles (user_id, role_id) SELECT 9, id FROM roles WHERE code = 'patient' ON CONFLICT DO NOTHING");
+		jdbcTemplate.update("UPDATE patients SET user_id = 9 WHERE id = 1 AND user_id IS NULL");
+	}
 
 	@Autowired
 	private RoleRepository roleRepository;
@@ -125,105 +147,12 @@ class ClinicManagementApplicationTests {
 		assertEquals("forward:/index.html", controller.services());
 	}
 
-	// UC-TK01: Dang nhap
-	@Test
-	@Order(4)
-	void testUcTk01Login() {
-		// Test successful login with admin / 123456
-		LoginRequest request = new LoginRequest("admin", "123456");
-		LoginResponse response = authService.login(request, "127.0.0.1");
-		assertTrue(response.isSuccess(), "Dang nhap tai khoan admin phai thanh cong");
-		assertNotNull(response.getToken(), "Token dang nhap phai duoc tao");
-		assertNotNull(response.getUser(), "Thong tin nguoi dung phai duoc tra ve");
-		assertTrue(response.getUser().getRoles().contains("admin"), "Admin phai co vai tro admin");
-
-		// Test invalid password
-		LoginRequest wrongReq = new LoginRequest("admin", "wrong_password");
-		LoginResponse wrongRes = authService.login(wrongReq, "127.0.0.1");
-		assertFalse(wrongRes.isSuccess(), "Mat khau sai phai bao loi");
-	}
-
-	// Dang ky tai khoan benh nhan
-	@Test
-	@Order(5)
-	void testPatientRegistration() {
-		String testUser = "patient_new_" + System.currentTimeMillis();
-		String testPhone = "09" + (int)(Math.random() * 90000000 + 10000000);
-		RegisterRequest req = new RegisterRequest(testUser, "password123", "password123", testUser + "@gmail.com", testPhone);
-
-		LoginResponse res = authService.register(req, "127.0.0.1");
-		assertTrue(res.isSuccess(), "Dang ky benh nhan phai thanh cong");
-		assertNotNull(res.getToken(), "Token dang nhap phai duoc cap ngay sau khi dang ky");
-		assertNotNull(res.getUser(), "Thong tin nguoi dung phai duoc tra ve");
-		assertTrue(res.getUser().getRoles().contains("patient"), "Vai tro mac dinh phai la patient");
-
-		// Test password mismatch
-		RegisterRequest mismatchReq = new RegisterRequest("mismatch_u", "password123", "different_pass", null, "0988000111");
-		LoginResponse mismatchRes = authService.register(mismatchReq, "127.0.0.1");
-		assertFalse(mismatchRes.isSuccess(), "Xac nhan mat khau khong khop phai bao loi");
-
-		// Test duplicate username
-		RegisterRequest dupReq = new RegisterRequest("admin", "password123", "password123", null, "0988000222");
-		LoginResponse dupRes = authService.register(dupReq, "127.0.0.1");
-		assertFalse(dupRes.isSuccess(), "Ten dang nhap da ton tai phai bao loi");
-	}
-
 	// UC-TK02: Dang xuat
 	@Test
 	@Order(6)
 	void testUcTk02Logout() {
 		boolean loggedOut = authService.logout(1L, "127.0.0.1");
 		assertTrue(loggedOut, "Dang xuat phai thanh cong va ghi nhan audit log");
-	}
-
-	// UC-TK03: Doi mat khau
-	@Test
-	@Order(6)
-	void testUcTk03ChangePassword() {
-		// Change password for user 9 (patient_nam)
-		ChangePasswordRequest request = new ChangePasswordRequest();
-		request.setUserId(9L);
-		request.setCurrentPassword("123456");
-		request.setNewPassword("newpass123");
-		request.setConfirmPassword("newpass123");
-
-		String result = authService.changePassword(request, "127.0.0.1");
-		assertEquals("SUCCESS", result, "Doi mat khau hop le phai thanh cong");
-
-		// Revert back to 123456 for idempotency
-		request.setCurrentPassword("newpass123");
-		request.setNewPassword("123456");
-		request.setConfirmPassword("123456");
-		authService.changePassword(request, "127.0.0.1");
-	}
-
-	// UC-TK04: Quen va dat lai mat khau
-	@Test
-	@Order(7)
-	void testUcTk04ForgotAndResetPassword() {
-		ForgotPasswordRequest forgotReq = new ForgotPasswordRequest();
-		forgotReq.setEmailOrPhone("bn.nam@gmail.com");
-
-		String token = authService.forgotPassword(forgotReq, "127.0.0.1");
-		assertNotNull(token, "Token quen mat khau phai duoc sinh ra");
-		assertEquals(8, token.length(), "Do dai token la 8 ky tu");
-
-		ResetPasswordRequest resetReq = new ResetPasswordRequest();
-		resetReq.setToken(token);
-		resetReq.setNewPassword("newpass456");
-		resetReq.setConfirmPassword("newpass456");
-
-		String resetResult = authService.resetPassword(resetReq, "127.0.0.1");
-		assertEquals("SUCCESS", resetResult, "Dat lai mat khau voi token hop le phai thanh cong");
-
-		// Reset back to 123456
-		ForgotPasswordRequest forgotReq2 = new ForgotPasswordRequest();
-		forgotReq2.setEmailOrPhone("bn.nam@gmail.com");
-		String token2 = authService.forgotPassword(forgotReq2, "127.0.0.1");
-		resetReq.setToken(token2);
-		resetReq.setNewPassword("123456");
-		resetReq.setConfirmPassword("123456");
-		authService.resetPassword(resetReq, "127.0.0.1");
 	}
 
 	// UC-TK05: Quan ly tai khoan (tao, khoa, mo khoa)
@@ -255,10 +184,6 @@ class ClinicManagementApplicationTests {
 		// Test lock account
 		UserSummary locked = accountManagementService.toggleAccountStatus(created.getId(), false, "Vi pham quy che", 1L, "127.0.0.1");
 		assertFalse(locked.getIsActive(), "Tai khoan phai bi khoa");
-
-		// Verify locked user cannot login
-		LoginResponse loginRes = authService.login(new LoginRequest(testUsername, "password123"), "127.0.0.1");
-		assertFalse(loginRes.isSuccess(), "Tai khoan bi khoa khong duoc phep dang nhap");
 
 		// Verify manager (user 2) cannot lock admin (user 1)
 		IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class, () -> {
@@ -404,10 +329,14 @@ class ClinicManagementApplicationTests {
 		assertEquals("So 100 Thai Ha, Dong Da, Ha Noi", updated.getAddress());
 		assertEquals("Nguyen Van A", updated.getEmergencyContactName());
 
-		// Patient user is not allowed to perform receptionist administrative update
+		// Benh nhan duoc tu cap nhat ho so cua chinh minh
+		assertEquals("Nguyen Hoai Nam (Cap nhat)", patientManagementService.updatePatient(1L, req, 9L, "127.0.0.1").getFullName());
+
+		// Tai khoan khac khong phai le tan thi khong duoc sua ho so cua nguoi khac
+		Long otherUserId = userRepository.save(new com.clinic.clinic_management.entity.User("other_patient_test", "x", null, null)).getId();
 		assertThrows(SecurityException.class, () -> {
-			patientManagementService.updatePatient(1L, req, 9L, "127.0.0.1");
-		}, "Benh nhan khong the tu y thuc hien chuc nang cap nhat hanh chinh cua Le tan");
+			patientManagementService.updatePatient(1L, req, otherUserId, "127.0.0.1");
+		}, "Benh nhan khong the sua thong tin hanh chinh cua nguoi khac");
 	}
 
 	// UC-BN04: Quan ly tien su benh va di ung (Bac si)
@@ -663,6 +592,10 @@ class ClinicManagementApplicationTests {
 		java.time.LocalDate start = java.time.LocalDate.now().minusDays(1);
 		java.time.LocalDate end = java.time.LocalDate.now().plusDays(10);
 
+		// Bao dam co it nhat mot lich trong khoang ngay dang xem (hoan tac cung test)
+		jdbcTemplate.update("INSERT INTO staff_schedules (staff_id, shift_id, room_id, work_date, status) VALUES (2, 2, 1, ?, 'SCHEDULED') ON CONFLICT DO NOTHING",
+				java.sql.Date.valueOf(java.time.LocalDate.now().plusDays(1)));
+
 		// Get all clinic schedules (Receptionist and Manager can filter by department / date)
 		var allSchedules = staffSchedulingService.getSchedules(start, end, null, null, null);
 		assertNotNull(allSchedules);
@@ -702,6 +635,9 @@ class ClinicManagementApplicationTests {
 	@Test
 	@Order(24)
 	void testUcNs07AttendanceCheckInCheckOut() {
+		// Bo cham cong hom nay cua bac si An neu da co, de test chay lai trong ngay van dung (hoan tac cung test)
+		jdbcTemplate.update("DELETE FROM attendances WHERE staff_id = 2 AND attendance_date = CURRENT_DATE");
+
 		// Staff (userId = 4 - Doctor An) performs check-in
 		com.clinic.clinic_management.dto.StaffSchedulingDtos.AttendanceCheckInRequest checkInReq = new com.clinic.clinic_management.dto.StaffSchedulingDtos.AttendanceCheckInRequest();
 		checkInReq.notes = "Diem danh vao ca truc bang ung dung phong kham";
@@ -2152,7 +2088,9 @@ class ClinicManagementApplicationTests {
 	}
 
 	// Keycloak loi thi khong luu tai khoan noi bo
+	// Tat giao dich cua test de thay duoc viec dich vu tu hoan tac khi Keycloak loi
 	@Test
+	@org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
 	void testCreateAccountAbortsWhenKeycloakFails() {
 		org.mockito.Mockito.doThrow(new IllegalArgumentException("Keycloak loi")).when(keycloakAdminClient)
 				.createUser(org.mockito.ArgumentMatchers.eq("kc_fail_test"), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),

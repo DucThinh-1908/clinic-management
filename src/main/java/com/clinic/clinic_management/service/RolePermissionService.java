@@ -35,6 +35,9 @@ public class RolePermissionService {
     private AuthService authService;
 
     @Autowired
+    private KeycloakAdminClient keycloakAdminClient;
+
+    @Autowired
     private StaffRepository staffRepository;
 
     @Autowired
@@ -183,6 +186,11 @@ public class RolePermissionService {
             });
         }
 
+        // Quyền thật lấy từ token của Keycloak: ghi vai trò sang đó, lỗi thì hủy cả thay đổi trong database
+        keycloakAdminClient.setUserRoles(user.getUsername(), user.getEmail(),
+                roles.stream().map(Role::getCode).toList(),
+                roleRepository.findAll().stream().map(Role::getCode).toList());
+
         AuditLog log = new AuditLog(adminId, "ASSIGN_ROLES", "users", String.valueOf(userId),
                 "{\"targetUser\":\"" + user.getUsername() + "\",\"roles\":\"" + roleCodes + "\"}", ipAddress);
         auditLogRepository.save(log);
@@ -208,6 +216,11 @@ public class RolePermissionService {
         role.setPermissions(permissions);
         role.setUpdatedAt(LocalDateTime.now());
         Role updated = roleRepository.save(role);
+
+        // Quyền của vai trò cũng phải đổi trên Keycloak thì token mới mang quyền mới
+        keycloakAdminClient.setRolePermissions(role.getCode(),
+                permissions.stream().map(Permission::getCode).toList(),
+                permissionRepository.findAll().stream().map(Permission::getCode).toList());
 
         AuditLog log = new AuditLog(adminId, "ASSIGN_PERMISSIONS", "roles", String.valueOf(roleId),
                 "{\"role\":\"" + role.getCode() + "\",\"permissionsCount\":" + permissions.size() + "}", ipAddress);

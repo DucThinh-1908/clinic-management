@@ -15,8 +15,46 @@ export const ContactPage: React.FC = () => {
   const [submitted, setSubmitted] = useState(false)
   const [openFaq, setOpenFaq] = useState<string | null>('faq-1')
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const branchLabels: Record<string, string> = {
+    cs1: 'Cơ sở 1 - Đống Đa, Hà Nội',
+    cs2: 'Cơ sở 2 - Cầu Giấy, Hà Nội',
+    cs3: 'Cơ sở 3 - Hai Bà Trưng, Hà Nội',
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (sending) return
+    setSending(true)
+    setError('')
+    setSubmitted(false)
+    try {
+      const res = await fetch('/api/public/contact-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestType: 'CONTACT',
+          fullName: formData.fullName,
+          phone: formData.phone,
+          email: formData.email,
+          subject: formData.subject,
+          branch: branchLabels[formData.branch] || formData.branch,
+          message: formData.message,
+        }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        setError(data?.message || 'Chưa gửi được tin nhắn. Vui lòng thử lại.')
+        return
+      }
+    } catch {
+      setError('Không kết nối được máy chủ. Vui lòng thử lại.')
+      return
+    } finally {
+      setSending(false)
+      window.scrollTo({ top: 380, behavior: 'smooth' })
+    }
     setSubmitted(true)
     // Scroll smoothly to alert
     window.scrollTo({ top: 380, behavior: 'smooth' })
@@ -89,6 +127,11 @@ export const ContactPage: React.FC = () => {
         <div className="container" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '40px', alignItems: 'start' }}>
           {/* Contact Form */}
           <div style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: '18px', padding: '36px', boxShadow: 'var(--shadow-sm)' }}>
+            {error && (
+              <div style={{ padding: '16px 20px', borderRadius: '10px', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', marginBottom: '22px', fontSize: '14.5px', lineHeight: 1.5 }}>
+                {error}
+              </div>
+            )}
             {submitted && (
               <div style={{ padding: '16px 20px', borderRadius: '10px', background: '#e8f5e9', color: '#2e7d32', border: '1px solid #c8e6c9', marginBottom: '22px', fontSize: '14.5px', lineHeight: 1.5 }}>
                 ✓ Cảm ơn quý khách <strong>{formData.fullName}</strong> ({formData.phone})! Tin nhắn của bạn đã được gửi tới bộ phận tiếp nhận. Đội ngũ bác sĩ và nhân viên tư vấn sẽ liên hệ lại trong thời gian sớm nhất.

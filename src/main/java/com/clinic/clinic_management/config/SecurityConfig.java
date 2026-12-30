@@ -77,6 +77,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/medical-examination/*/patient/*", "/api/medical-examination/vital-signs/history/*",
                         "/api/pharmacy/prescriptions/patient/*", "/api/billing/invoices/patient/*").access(signedIn)
 
+                // Form liên hệ và đặt lịch nhanh: khách gửi không cần đăng nhập, chỉ lễ tân và quản lý xem được
+                .requestMatchers(HttpMethod.POST, "/api/public/contact-requests").permitAll()
+                .requestMatchers("/api/contact-requests/**").access(staff(StaffAccess.CONTACT_REQUEST))
+
                 // Phân hệ dành cho nhân viên
                 .requestMatchers(HttpMethod.GET, "/api/medical-records").access(staff(StaffAccess.EXAMINATION_VIEW))
                 .requestMatchers(HttpMethod.GET, "/api/medical-examination/print-summary/*").access(staff(StaffAccess.PRINT_SUMMARY))

@@ -3,7 +3,7 @@ const KEYCLOAK_URL = process.env.KEYCLOAK_URL || 'http://localhost:8081';
 const KEYCLOAK_ADMIN = process.env.KEYCLOAK_ADMIN || 'admin';
 const KEYCLOAK_ADMIN_PASSWORD = process.env.KEYCLOAK_ADMIN_PASSWORD || 'admin_password';
 const APP_URL = (process.env.APP_URL || 'http://localhost:8000').replace(/\/+$/, '');
-const REALM = 'clinic-realm';
+const REALM = process.env.KEYCLOAK_REALM || 'clinic-realm';
 
 // Máy chủ gửi email của Keycloak (dùng cho "Quên mật khẩu"). Chạy local không đặt biến nào thì dùng hộp thư thử Mailpit
 // trong docker-compose.keycloak.yml; trên VPS đặt SMTP_HOST... trong .env.prod, để trống SMTP_HOST thì tắt quên mật khẩu.
@@ -132,6 +132,27 @@ async function main() {
         },
       }
     : { resetPasswordAllowed: false, eventsListeners: ['jboss-logging'] };
+  // Các thiết lập bảo mật của realm, áp dụng cả khi tạo mới lẫn khi realm đã có
+  const realmSecurity = {
+    // Chống dò mật khẩu: sai 5 lần thì khóa tạm, mỗi lần khóa lâu thêm 1 phút, tối đa 15 phút
+    bruteForceProtected: true,
+    permanentLockout: false,
+    failureFactor: 5,
+    waitIncrementSeconds: 60,
+    maxFailureWaitSeconds: 900,
+    maxDeltaTimeSeconds: 43200,
+    quickLoginCheckMilliSeconds: 1000,
+    minimumQuickLoginWaitSeconds: 60,
+    // Mật khẩu mới: ít nhất 8 ký tự, có chữ số, không trùng tên đăng nhập (mật khẩu đang dùng không bị ảnh hưởng)
+    passwordPolicy: 'length(8) and digits(1) and notUsername',
+    // Người tự đăng ký phải xác minh email; chỉ bật khi Keycloak gửi được thư
+    verifyEmail: Boolean(SMTP_HOST),
+    // Lưu nhật ký đăng nhập 30 ngày và nhật ký thao tác quản trị
+    eventsEnabled: true,
+    eventsExpiration: 2592000,
+    adminEventsEnabled: true,
+    adminEventsDetailsEnabled: false,
+  };
   const realmCheck = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, { headers: authHeaders });
   if (realmCheck.status === 404) {
     console.log(`1.5. Tạo mới Realm "${REALM}"...`);
@@ -147,6 +168,7 @@ async function main() {
         sslRequired: 'external',
         ...loginAppearance,
         ...passwordReset,
+        ...realmSecurity,
       }),
     });
     if (!createRealmRes.ok && createRealmRes.status !== 201) {
@@ -154,22 +176,36 @@ async function main() {
     }
     console.log(`   ✓ Đã tạo Realm "${REALM}" thành công!`);
   } else {
-    await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, {
+    const updateRealmRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, {
       method: 'PUT',
       headers: authHeaders,
-      body: JSON.stringify({ ...loginAppearance, ...passwordReset }),
+      body: JSON.stringify({ ...loginAppearance, ...passwordReset, ...realmSecurity }),
     });
-    console.log(`1.5. Realm "${REALM}" đã tồn tại (đã đặt giao diện đăng nhập CarePlus).`);
+    if (!updateRealmRes.ok) {
+      throw new Error(`Không thể cập nhật realm ${REALM}: ${updateRealmRes.status} ${await updateRealmRes.text()}`);
+    }
+    console.log(`1.5. Realm "${REALM}" đã tồn tại (đã đặt giao diện đăng nhập và thiết lập bảo mật).`);
   }
 
   // 2. Lấy hoặc tạo mới client clinic-frontend
   console.log(`2. Kiểm tra client "${CLIENT_ID_NAME}" trong realm "${REALM}"...`);
-  const redirectUris = Array.from(new Set([
-    `${APP_URL}/*`,
-    'http://localhost:8000/*',
-    'http://localhost:8080/*',
-    'http://localhost:5173/*',
-  ]));
+  // Máy chủ công khai chỉ nhận chuyển hướng về chính nó; các địa chỉ localhost chỉ dành cho máy phát triển
+  const isPublicApp = APP_URL.startsWith('https://');
+  const redirectUris = isPublicApp
+    ? [`${APP_URL}/*`]
+    : Array.from(new Set([
+        `${APP_URL}/*`,
+        'http://localhost:8000/*',
+        'http://localhost:8080/*',
+        'http://localhost:5173/*',
+      ]));
+  // Đăng nhập chỉ qua trang đăng nhập (không nhận tên và mật khẩu gửi thẳng tới Keycloak);
+  // chỉ các địa chỉ của ứng dụng được gọi Keycloak từ trình duyệt ("+" = các địa chỉ trong redirectUris)
+  const clientSecurity = {
+    directAccessGrantsEnabled: false,
+    implicitFlowEnabled: false,
+    webOrigins: ['+'],
+  };
   const postLogoutUris = `${redirectUris.join('##')}##+`;
 
   let clientsRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients?clientId=${CLIENT_ID_NAME}`, {
@@ -190,12 +226,10 @@ async function main() {
         publicClient: true,
         protocol: 'openid-connect',
         standardFlowEnabled: true,
-        directAccessGrantsEnabled: true,
-        implicitFlowEnabled: false,
+        ...clientSecurity,
         rootUrl: APP_URL,
         baseUrl: APP_URL,
         redirectUris,
-        webOrigins: ['*'],
         attributes: {
           'post.logout.redirect.uris': postLogoutUris,
           'pkce.code.challenge.method': 'S256',
@@ -213,20 +247,26 @@ async function main() {
   } else {
     clientUuid = clients[0].id;
     const existing = clients[0];
-    const mergedRedirects = Array.from(new Set([...(existing.redirectUris || []), ...redirectUris]));
-    await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}`, {
+    const mergedRedirects = isPublicApp
+      ? redirectUris
+      : Array.from(new Set([...(existing.redirectUris || []), ...redirectUris]));
+    const updateClientRes = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/clients/${clientUuid}`, {
       method: 'PUT',
       headers: authHeaders,
       body: JSON.stringify({
         ...existing,
+        ...clientSecurity,
         redirectUris: mergedRedirects,
-        webOrigins: ['*'],
         attributes: {
           ...(existing.attributes || {}),
+          'pkce.code.challenge.method': 'S256',
           'post.logout.redirect.uris': `${mergedRedirects.join('##')}##+`,
         },
       }),
     });
+    if (!updateClientRes.ok) {
+      throw new Error(`Không thể cập nhật client ${CLIENT_ID_NAME}: ${updateClientRes.status} ${await updateClientRes.text()}`);
+    }
   }
   console.log(`-> Client UUID: ${clientUuid}`);
 

@@ -33,14 +33,8 @@ public class RecordAccessLogService {
     @Autowired
     private AuthService authService;
 
-    public List<MedicalRecordAccessLogResponse> getMedicalRecordAccessLogs() {
-        return getMedicalRecordAccessLogs(null);
-    }
-
     public List<MedicalRecordAccessLogResponse> getMedicalRecordAccessLogs(Long requesterId) {
-        if (requesterId != null) {
-            authService.validateAdminOrManager(requesterId);
-        }
+        authService.validatePermission(requesterId, "RECORD_ACCESS_VIEW");
         List<AuditLog> logs = auditLogRepository.findByEntityNameInOrderByCreatedAtDesc(List.of("medical_records", "patients"));
         List<MedicalRecordAccessLogResponse> responses = new ArrayList<>();
 

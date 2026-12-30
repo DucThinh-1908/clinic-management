@@ -118,7 +118,11 @@ services:
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
+      # Thư báo bảo mật chỉ gửi khi đổi mật khẩu hoặc đổi/gỡ mã 2 lớp, không gửi mỗi lần nhập sai mật khẩu
+      KC_SPI_EVENTS_LISTENER_EMAIL_EXCLUDE_EVENTS: LOGIN_ERROR
       JAVA_OPTS_APPEND: "-Xms192m -Xmx384m"
+    volumes:
+      - ./keycloak-theme:/opt/keycloak/themes:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -219,6 +223,13 @@ services:
       APP_URL: https://${APP_DOMAIN:-157.66.100.113.sslip.io}
       KONG_ADMIN: http://clinic-kong-gateway:8001
       APP_UPSTREAM: http://clinic-app:8080
+      # Máy chủ gửi email cho "Quên mật khẩu"; để trống SMTP_HOST thì chức năng này tắt
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-starttls}
     volumes:
       - ./setup-keycloak-rbac.js:/scripts/setup-keycloak-rbac.js:ro
       - ./setup-kong-rbac.js:/scripts/setup-kong-rbac.js:ro

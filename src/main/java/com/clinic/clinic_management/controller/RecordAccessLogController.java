@@ -17,6 +17,9 @@ public class RecordAccessLogController {
     @Autowired
     private RecordAccessLogService recordAccessLogService;
 
+    @Autowired
+    private com.clinic.clinic_management.service.AuthService authService;
+
     @GetMapping("/medical-records")
     public ResponseEntity<?> getMedicalRecordAccessLogs(
             @RequestParam(required = false) Long requesterId,
@@ -28,7 +31,7 @@ public class RecordAccessLogController {
                     actorId = Long.parseLong(requesterIdHeader.trim());
                 } catch (NumberFormatException ignored) {}
             }
-            return ResponseEntity.ok(recordAccessLogService.getMedicalRecordAccessLogs(actorId));
+            return ResponseEntity.ok(recordAccessLogService.getMedicalRecordAccessLogs(authService.resolveActorId(actorId)));
         } catch (SecurityException e) {
             java.util.Map<String, Object> err = new java.util.HashMap<>();
             err.put("success", false);

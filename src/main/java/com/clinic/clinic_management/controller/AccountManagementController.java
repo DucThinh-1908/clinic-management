@@ -21,14 +21,17 @@ public class AccountManagementController {
     @Autowired
     private AccountManagementService accountManagementService;
 
+    @Autowired
+    private com.clinic.clinic_management.service.AuthService authService;
+
     private Long resolveAdminId(Long paramId, String headerId) {
-        if (paramId != null) return paramId;
-        if (headerId != null && !headerId.trim().isEmpty()) {
+        Long requestedId = paramId;
+        if (requestedId == null && headerId != null && !headerId.trim().isEmpty()) {
             try {
-                return Long.parseLong(headerId.trim());
+                requestedId = Long.parseLong(headerId.trim());
             } catch (NumberFormatException ignored) {}
         }
-        return null;
+        return authService.resolveActorId(requestedId);
     }
 
     @GetMapping
@@ -54,7 +57,6 @@ public class AccountManagementController {
             HttpServletRequest servletRequest) {
         try {
             Long effectiveAdminId = resolveAdminId(adminId, requesterIdHeader);
-            if (effectiveAdminId == null) effectiveAdminId = 1L;
             String ipAddress = servletRequest.getRemoteAddr();
             UserSummary created = accountManagementService.createAccount(request, effectiveAdminId, ipAddress);
             return ResponseEntity.ok(created);
@@ -80,7 +82,6 @@ public class AccountManagementController {
             HttpServletRequest servletRequest) {
         try {
             Long effectiveAdminId = resolveAdminId(adminId, requesterIdHeader);
-            if (effectiveAdminId == null) effectiveAdminId = 1L;
             String ipAddress = servletRequest.getRemoteAddr();
             UserSummary updated = accountManagementService.toggleAccountStatus(id, request.getIsActive(), request.getReason(), effectiveAdminId, ipAddress);
             return ResponseEntity.ok(updated);
@@ -98,8 +99,13 @@ public class AccountManagementController {
     }
 
     @PostMapping("/sync-keycloak")
-    public ResponseEntity<?> syncAllFromKeycloak() {
-        return ResponseEntity.ok(accountManagementService.syncUsersFromKeycloak());
+    public ResponseEntity<?> syncAllFromKeycloak(
+            @RequestHeader(value = "X-Requester-Id", required = false) String requesterIdHeader) {
+        try {
+            return ResponseEntity.ok(accountManagementService.syncUsersFromKeycloak(resolveAdminId(null, requesterIdHeader)));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).body(Map.of("success", false, "message", e.getMessage()));
+        }
     }
 
     @PostMapping("/purge-surplus")

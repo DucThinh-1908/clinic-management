@@ -3,6 +3,8 @@ package com.clinic.clinic_management.controller;
 import com.clinic.clinic_management.dto.PharmacyDtos.*;
 import com.clinic.clinic_management.entity.MedicineCategory;
 import com.clinic.clinic_management.service.PharmacyService;
+import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -16,8 +18,10 @@ import java.util.List;
 public class PharmacyController {
 
     private final PharmacyService pharmacyService;
+    private final PatientAccessService patientAccessService;
 
-    public PharmacyController(PharmacyService pharmacyService) {
+    public PharmacyController(PharmacyService pharmacyService, PatientAccessService patientAccessService) {
+        this.patientAccessService = patientAccessService;
         this.pharmacyService = pharmacyService;
     }
 
@@ -42,7 +46,7 @@ public class PharmacyController {
 
     @GetMapping("/prescriptions/patient/{patientId}")
     public ResponseEntity<List<PrescriptionResponse>> getPrescriptionsByPatient(@PathVariable Long patientId) {
-        return ResponseEntity.ok(pharmacyService.getPrescriptionsByPatient(patientId));
+        return ResponseEntity.ok(pharmacyService.getPrescriptionsByPatient(patientAccessService.resolvePatientId(patientId, StaffAccess.PRESCRIPTION_VIEW)));
     }
 
     // =========================================================================

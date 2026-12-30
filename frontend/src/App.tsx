@@ -1,10 +1,9 @@
 import { useState, useEffect } from 'react'
-import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import { Topbar } from './components/Topbar'
 import { Navbar } from './components/Navbar'
 import { Footer } from './components/Footer'
 import { AppointmentModal } from './components/AppointmentModal'
-import { ChangePasswordModal } from './components/ChangePasswordModal'
 import { UserProfileModal } from './components/UserProfileModal'
 import { HomePage } from './pages/HomePage'
 import { AboutPage } from './pages/AboutPage'
@@ -22,7 +21,7 @@ import { BillingPaymentPage } from './pages/BillingPaymentPage'
 import { ReportsAnalyticsPage } from './pages/ReportsAnalyticsPage'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import type { AuthUser } from './types'
-import keycloak from './keycloak'
+import keycloak, { goToChangePassword, initKeycloak } from './keycloak'
 import './App.css'
 
 function ScrollToTop() {
@@ -37,9 +36,10 @@ function ScrollToTop() {
 
 function AppContent() {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const isLoginRoute = pathname === '/dang-nhap' || pathname === '/login'
   const [modalOpen, setModalOpen] = useState(false)
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [passwordNotice, setPasswordNotice] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
   const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false)
   const [selectedSpecialty, setSelectedSpecialty] = useState('')
@@ -57,40 +57,74 @@ function AppContent() {
     return null
   })
 
+  // Đổi mật khẩu thực hiện trên trang của Keycloak; khi quay về thì báo kết quả
+  const handleChangePassword = () => {
+    goToChangePassword().catch(() => setPasswordNotice('Không thể mở trang đổi mật khẩu. Vui lòng thử lại.'))
+  }
+
+  useEffect(() => {
+    keycloak.onActionUpdate = (status, action) => {
+      // Keycloak 24 không gửi kèm tên thao tác khi quay về; ứng dụng chỉ dùng mỗi thao tác đổi mật khẩu
+      if (action && action !== 'UPDATE_PASSWORD') return
+      if (status === 'success') setPasswordNotice('Đổi mật khẩu thành công.')
+      else if (status === 'error') setPasswordNotice('Đổi mật khẩu không thành công. Vui lòng thử lại.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!passwordNotice) return
+    const timer = window.setTimeout(() => setPasswordNotice(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [passwordNotice])
+
+  // Khi tab này chuyển sang tài khoản khác thì về trang làm việc của tài khoản mới, không giữ trang của tài khoản cũ
+  useEffect(() => {
+    if (!currentUser?.id) return
+    const userId = String(currentUser.id)
+    const previousUserId = sessionStorage.getItem('clinic_tab_user_id')
+    sessionStorage.setItem('clinic_tab_user_id', userId)
+    if (previousUserId && previousUserId !== userId) {
+      setProfileOpen(false)
+      setForceProfileOnboarding(false)
+      navigate('/', { replace: true })
+    }
+  }, [currentUser?.id])
+
+  // Đăng nhập hoặc đăng xuất ở tab khác thì tab này cập nhật theo
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== 'clinic_auth_user') return
+      try {
+        setCurrentUser(e.newValue ? JSON.parse(e.newValue) : null)
+      } catch {
+        setCurrentUser(null)
+      }
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
+
   // Tự động kiểm tra và đồng bộ lại phân quyền mới nhất từ Keycloak/MySQL khi người dùng tải lại trang
   useEffect(() => {
     if (!currentUser || !currentUser.id) return
 
     // Nếu không phải trên trang /dang-nhap thì khởi tạo check-sso ngầm để lấy token mới nhất từ Keycloak
     if (!window.location.pathname.includes('/dang-nhap') && !window.location.pathname.includes('/login')) {
-      keycloak
-        .init({
-          onLoad: 'check-sso',
-          pkceMethod: 'S256',
-          checkLoginIframe: false,
-        })
+      initKeycloak()
         .then(async (authenticated) => {
+          if (!authenticated) {
+            // Phiên Keycloak đã kết thúc (đăng xuất ở nơi khác): không giữ lại tài khoản cũ trên giao diện
+            setCurrentUser(null)
+            localStorage.removeItem('clinic_auth_user')
+            localStorage.removeItem('clinic_auth_token')
+            return
+          }
           if (authenticated && keycloak.tokenParsed) {
             await keycloak.updateToken(9999).catch(() => {})
-            const parsed = keycloak.tokenParsed as any
-            const rawRoles: string[] = parsed.realm_access?.roles || []
-            const filteredRoles = rawRoles.filter(
-              (r: string) => !['offline_access', 'uma_authorization', 'default-roles-clinic-realm'].includes(r)
-            )
-            const keycloakPermissions: string[] = Array.isArray(parsed.permissions)
-              ? parsed.permissions
-              : (parsed.resource_access?.['clinic-frontend']?.roles || [])
-
+            // Máy chủ tự đọc tài khoản, vai trò và quyền từ token
             const res = await fetch('/api/auth/sync-keycloak', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                username: parsed.preferred_username || currentUser.username,
-                email: parsed.email || currentUser.email || '',
-                fullName: parsed.name || '',
-                roles: filteredRoles,
-                permissions: keycloakPermissions,
-              }),
+              headers: { Authorization: `Bearer ${keycloak.token}` },
             })
             if (res.status === 403) {
               // Tài khoản đã bị khóa trong lúc đang đăng nhập
@@ -168,17 +202,26 @@ function AppContent() {
   const handleLogout = async () => {
     if (currentUser) {
       try {
-        await fetch('/api/auth/logout?userId=' + currentUser.id, { method: 'POST' })
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: keycloak.token ? { Authorization: `Bearer ${keycloak.token}` } : undefined,
+        })
       } catch {
         // Continue logout locally
       }
     }
-    setCurrentUser(null)
     localStorage.removeItem('clinic_auth_user')
     localStorage.removeItem('clinic_auth_token')
     if (keycloak.authenticated) {
-      keycloak.logout({ redirectUri: window.location.origin + '/' })
+      // Rời trang ngay: nếu chuyển qua trang đăng nhập trước, phiên Keycloak cũ sẽ tự đăng nhập lại
+      try {
+        await keycloak.logout({ redirectUri: window.location.origin + '/' })
+        return
+      } catch {
+        // Không gọi được Keycloak: vẫn đăng xuất trên giao diện
+      }
     }
+    setCurrentUser(null)
   }
 
   const isStaff = Boolean(
@@ -226,7 +269,7 @@ function AppContent() {
             currentUser={currentUser}
             onOpenAppointment={() => handleOpenAppointment()}
             onLogout={handleLogout}
-            onOpenChangePassword={() => setChangePasswordOpen(true)}
+            onOpenChangePassword={handleChangePassword}
             onOpenProfile={() => setProfileOpen(true)}
           />
         )}
@@ -460,7 +503,7 @@ function AppContent() {
             <Route
               path="/tiep-don"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -468,7 +511,7 @@ function AppContent() {
             <Route
               path="/hang-cho"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -476,7 +519,7 @@ function AppContent() {
             <Route
               path="/tiep-don-xep-hang"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -484,7 +527,7 @@ function AppContent() {
             <Route
               path="/man-hinh-goi-so"
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
+                <ProtectedRoute currentUser={currentUser} requireStaff={true} allowedRoles={['receptionist', 'nurse', 'cashier', 'doctor', 'admin', 'manager']} allowedPermissions={['APPOINTMENT_MANAGE']}>
                   <ReceptionQueuePage currentUser={currentUser} />
                 </ProtectedRoute>
               }
@@ -676,12 +719,28 @@ function AppContent() {
           currentUser={currentUser}
         />
 
-        {/* Modal Đổi mật khẩu */}
-        <ChangePasswordModal
-          isOpen={changePasswordOpen}
-          userId={currentUser?.id}
-          onClose={() => setChangePasswordOpen(false)}
-        />
+        {/* Thông báo sau khi đổi mật khẩu trên trang của Keycloak */}
+        {passwordNotice && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              top: '20px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 3000,
+              padding: '12px 20px',
+              borderRadius: '12px',
+              background: '#0f172a',
+              color: '#ffffff',
+              fontSize: '14px',
+              fontWeight: 600,
+              boxShadow: '0 10px 30px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            {passwordNotice}
+          </div>
+        )}
 
         {/* Modal Thông tin cá nhân */}
         <UserProfileModal
@@ -690,7 +749,7 @@ function AppContent() {
             if (!forceProfileOnboarding) setProfileOpen(false)
           }}
           currentUser={currentUser}
-          onOpenChangePassword={() => setChangePasswordOpen(true)}
+          onOpenChangePassword={handleChangePassword}
           forceOnboarding={forceProfileOnboarding}
           onProfileSaved={(updatedFullName, updatedPhone, updatedEmail) => {
             setForceProfileOnboarding(false)

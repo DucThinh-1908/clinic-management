@@ -549,8 +549,12 @@ public class BillingDtos {
         private boolean invoiceCreated;
         private Long invoiceId;
         private String invoiceCode;
+        private String invoiceStatus;
 
         public MedicalCandidateDto() {}
+
+        public String getInvoiceStatus() { return invoiceStatus; }
+        public void setInvoiceStatus(String invoiceStatus) { this.invoiceStatus = invoiceStatus; }
 
         public Long getMedicalRecordId() { return medicalRecordId; }
         public void setMedicalRecordId(Long medicalRecordId) { this.medicalRecordId = medicalRecordId; }

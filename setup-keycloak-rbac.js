@@ -4,6 +4,15 @@ const KEYCLOAK_ADMIN = process.env.KEYCLOAK_ADMIN || 'admin';
 const KEYCLOAK_ADMIN_PASSWORD = process.env.KEYCLOAK_ADMIN_PASSWORD || 'admin_password';
 const APP_URL = (process.env.APP_URL || 'http://localhost:8000').replace(/\/+$/, '');
 const REALM = 'clinic-realm';
+
+// Máy chủ gửi email của Keycloak (dùng cho "Quên mật khẩu"). Chạy local không đặt biến nào thì dùng hộp thư thử Mailpit
+// trong docker-compose.keycloak.yml; trên VPS đặt SMTP_HOST... trong .env.prod, để trống SMTP_HOST thì tắt quên mật khẩu.
+const SMTP_HOST = process.env.SMTP_HOST ?? 'mailpit';
+const SMTP_PORT = process.env.SMTP_PORT || (process.env.SMTP_HOST ? '587' : '1025');
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASSWORD = process.env.SMTP_PASSWORD || '';
+const SMTP_FROM = process.env.SMTP_FROM || 'no-reply@careplusclinic.vn';
+const SMTP_ENCRYPTION = (process.env.SMTP_ENCRYPTION || (process.env.SMTP_HOST ? 'starttls' : 'none')).toLowerCase();
 const CLIENT_ID_NAME = 'clinic-frontend';
 
 const PERMISSIONS = [
@@ -46,11 +55,16 @@ const ROLES_MAP = {
     'DISPENSATION_MANAGE', 'PRESCRIPTION_CREATE'
   ],
   receptionist: [
-    'APPOINTMENT_MANAGE', 'USER_VIEW'
+    'APPOINTMENT_MANAGE'
   ],
   patient: [
     'APPOINTMENT_MANAGE', 'MEDICAL_RECORD_VIEW'
   ],
+};
+
+// Quyền từng được gán nhưng nay phải gỡ khỏi vai trò
+const REVOKED_PERMISSIONS = {
+  receptionist: ['USER_VIEW'],
 };
 
 const DEFAULT_USERS = [
@@ -87,7 +101,33 @@ async function main() {
     'Content-Type': 'application/json',
   };
 
-  // 1.5 Đảm bảo Realm clinic-realm tồn tại (dùng theme mặc định của Keycloak)
+  // 1.5 Đảm bảo Realm clinic-realm tồn tại, dùng giao diện đăng nhập CarePlus (thư mục keycloak-theme) bằng tiếng Việt
+  const loginAppearance = {
+    displayName: 'CarePlus Clinic',
+    loginTheme: 'careplus',
+    emailTheme: 'careplus',
+    internationalizationEnabled: true,
+    supportedLocales: ['vi'],
+    defaultLocale: 'vi',
+  };
+  // Chỉ hiện "Quên mật khẩu?" khi Keycloak gửi được email
+  const passwordReset = SMTP_HOST
+    ? {
+        resetPasswordAllowed: true,
+        // Gửi thư báo cho chủ tài khoản khi mật khẩu hoặc mã 2 lớp bị đổi
+        eventsListeners: ['jboss-logging', 'email'],
+        smtpServer: {
+          host: SMTP_HOST,
+          port: SMTP_PORT,
+          from: SMTP_FROM,
+          fromDisplayName: 'CarePlus Clinic',
+          ssl: String(SMTP_ENCRYPTION === 'ssl'),
+          starttls: String(SMTP_ENCRYPTION === 'starttls'),
+          auth: String(Boolean(SMTP_USER)),
+          ...(SMTP_USER ? { user: SMTP_USER, password: SMTP_PASSWORD } : {}),
+        },
+      }
+    : { resetPasswordAllowed: false, eventsListeners: ['jboss-logging'] };
   const realmCheck = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, { headers: authHeaders });
   if (realmCheck.status === 404) {
     console.log(`1.5. Tạo mới Realm "${REALM}"...`);
@@ -97,12 +137,12 @@ async function main() {
       body: JSON.stringify({
         realm: REALM,
         enabled: true,
-        displayName: 'CarePlus Clinic',
         registrationAllowed: true,
-        resetPasswordAllowed: true,
         rememberMe: true,
         loginWithEmailAllowed: true,
         sslRequired: 'external',
+        ...loginAppearance,
+        ...passwordReset,
       }),
     });
     if (!createRealmRes.ok && createRealmRes.status !== 201) {
@@ -113,9 +153,9 @@ async function main() {
     await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}`, {
       method: 'PUT',
       headers: authHeaders,
-      body: JSON.stringify({ loginTheme: 'keycloak' }),
+      body: JSON.stringify({ ...loginAppearance, ...passwordReset }),
     });
-    console.log(`1.5. Realm "${REALM}" đã tồn tại (đã đặt theme mặc định).`);
+    console.log(`1.5. Realm "${REALM}" đã tồn tại (đã đặt giao diện đăng nhập CarePlus).`);
   }
 
   // 2. Lấy hoặc tạo mới client clinic-frontend
@@ -266,6 +306,16 @@ async function main() {
       });
       console.log(`   ✓ Role "${roleName}": Đã liên kết ${rolesToAssign.length} quyền.`);
     }
+  }
+
+  for (const [roleName, permNames] of Object.entries(REVOKED_PERMISSIONS)) {
+    const rolesToRemove = permNames.map(name => clientRoleMap.get(name)).filter(Boolean);
+    const res = await fetch(`${KEYCLOAK_URL}/admin/realms/${REALM}/roles/${roleName}/composites`, {
+      method: 'DELETE',
+      headers: authHeaders,
+      body: JSON.stringify(rolesToRemove),
+    });
+    console.log(res.ok ? `   ✓ Role "${roleName}": Đã gỡ ${permNames.join(', ')}.` : `   ! Không gỡ được quyền khỏi role "${roleName}" (${res.status}).`);
   }
 
   // 6. Protocol Mapper cho claims "permissions"

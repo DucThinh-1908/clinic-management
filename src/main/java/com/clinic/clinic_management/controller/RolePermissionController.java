@@ -22,10 +22,13 @@ public class RolePermissionController {
     @Autowired
     private RolePermissionService rolePermissionService;
 
+    @Autowired
+    private com.clinic.clinic_management.service.AuthService authService;
+
     @GetMapping("/roles")
     public ResponseEntity<?> getAllRoles(@RequestParam(required = false) Long requesterId) {
         try {
-            return ResponseEntity.ok(rolePermissionService.getAllRoles(requesterId));
+            return ResponseEntity.ok(rolePermissionService.getAllRoles(authService.resolveActorId(requesterId)));
         } catch (SecurityException e) {
             Map<String, Object> err = new HashMap<>();
             err.put("success", false);
@@ -37,7 +40,7 @@ public class RolePermissionController {
     @GetMapping("/permissions")
     public ResponseEntity<?> getAllPermissions(@RequestParam(required = false) Long requesterId) {
         try {
-            return ResponseEntity.ok(rolePermissionService.getAllPermissions(requesterId));
+            return ResponseEntity.ok(rolePermissionService.getAllPermissions(authService.resolveActorId(requesterId)));
         } catch (SecurityException e) {
             Map<String, Object> err = new HashMap<>();
             err.put("success", false);
@@ -50,11 +53,11 @@ public class RolePermissionController {
     public ResponseEntity<?> assignRolesToUser(
             @PathVariable Long userId,
             @RequestBody AssignRolesRequest request,
-            @RequestParam(required = false, defaultValue = "1") Long adminId,
+            @RequestParam(required = false) Long adminId,
             HttpServletRequest servletRequest) {
         try {
             String ipAddress = servletRequest.getRemoteAddr();
-            UserSummary updated = rolePermissionService.assignRolesToUser(userId, request, adminId, ipAddress);
+            UserSummary updated = rolePermissionService.assignRolesToUser(userId, request, authService.resolveActorId(adminId), ipAddress);
             return ResponseEntity.ok(updated);
         } catch (SecurityException e) {
             Map<String, Object> err = new HashMap<>();
@@ -73,11 +76,11 @@ public class RolePermissionController {
     public ResponseEntity<?> assignPermissionsToRole(
             @PathVariable Long roleId,
             @RequestBody AssignPermissionsRequest request,
-            @RequestParam(required = false, defaultValue = "1") Long adminId,
+            @RequestParam(required = false) Long adminId,
             HttpServletRequest servletRequest) {
         try {
             String ipAddress = servletRequest.getRemoteAddr();
-            Role updated = rolePermissionService.assignPermissionsToRole(roleId, request.getPermissionCodes(), adminId, ipAddress);
+            Role updated = rolePermissionService.assignPermissionsToRole(roleId, request.getPermissionCodes(), authService.resolveActorId(adminId), ipAddress);
             return ResponseEntity.ok(updated);
         } catch (SecurityException e) {
             Map<String, Object> err = new HashMap<>();

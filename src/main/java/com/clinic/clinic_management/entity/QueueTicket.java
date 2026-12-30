@@ -5,14 +5,15 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "queue_tickets")
+// Mã phiếu đếm lại từ 001 mỗi ngày nên chỉ cần khác nhau trong cùng một ngày
+@Table(name = "queue_tickets", uniqueConstraints = @UniqueConstraint(name = "uk_queue_ticket_code_per_day", columnNames = {"queue_date", "ticket_code"}))
 public class QueueTicket {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "ticket_code", unique = true, length = 50)
+    @Column(name = "ticket_code", length = 50)
     private String ticketCode;
 
     @Column(name = "patient_id", nullable = false)

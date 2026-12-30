@@ -5,9 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "attendances", uniqueConstraints = {
-    @UniqueConstraint(name = "uk_staff_date", columnNames = {"staff_id", "attendance_date"})
-})
+@Table(name = "attendances")
 public class Attendance {
 
     @Id
@@ -30,10 +28,20 @@ public class Attendance {
     private LocalDateTime checkOutTime;
 
     @Column(name = "status", length = 30)
-    private String status = "ON_TIME"; // ON_TIME, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT
+    private String status = "ON_TIME"; // ON_TIME, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT, UNSCHEDULED (không có ca)
 
     @Column(name = "notes", length = 255)
     private String notes;
+
+    /** Tài khoản quản lý đã sửa công */
+    @Column(name = "adjusted_by")
+    private Long adjustedBy;
+
+    @Column(name = "adjust_reason", length = 255)
+    private String adjustReason;
+
+    @Column(name = "adjusted_at")
+    private LocalDateTime adjustedAt;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -134,4 +142,13 @@ public class Attendance {
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
     }
+
+    public Long getAdjustedBy() { return adjustedBy; }
+    public void setAdjustedBy(Long adjustedBy) { this.adjustedBy = adjustedBy; }
+
+    public String getAdjustReason() { return adjustReason; }
+    public void setAdjustReason(String adjustReason) { this.adjustReason = adjustReason; }
+
+    public LocalDateTime getAdjustedAt() { return adjustedAt; }
+    public void setAdjustedAt(LocalDateTime adjustedAt) { this.adjustedAt = adjustedAt; }
 }

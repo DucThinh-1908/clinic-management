@@ -8,6 +8,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -42,6 +44,9 @@ public class StaffSchedulingService {
     private AttendanceRepository attendanceRepository;
 
     @Autowired
+    private AppointmentRepository appointmentRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -64,7 +69,55 @@ public class StaffSchedulingService {
     @Transactional
     public StaffResponse createStaff(StaffCreateRequest req, Long actorUserId, String ipAddress) {
         authService.validateAdminOrManager(actorUserId);
+        return saveNewStaff(req, actorUserId, ipAddress);
+    }
 
+    /**
+     * Vai trò nội bộ của tài khoản (ưu tiên bác sĩ), null nếu tài khoản chỉ là bệnh nhân.
+     */
+    static String findStaffRole(User user) {
+        Set<String> codes = user.getRoles().stream()
+                .map(r -> r.getCode().toLowerCase())
+                .filter(code -> !"patient".equals(code))
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (codes.contains("doctor")) return "doctor";
+        return codes.stream().findFirst().orElse(null);
+    }
+
+    /**
+     * Nhân viên tự bổ sung hồ sơ khi tài khoản được tạo trước đó chưa có hồ sơ.
+     * Chỉ nhận các thông tin cá nhân; khoa, trạng thái, học vị vẫn do quản lý cập nhật.
+     */
+    @Transactional
+    public StaffResponse createOwnStaffProfile(User user, StaffUpdateRequest req, String ipAddress) {
+        String roleCode = findStaffRole(user);
+        if (roleCode == null) {
+            throw new SecurityException("Chức năng này chỉ dành cho nhân viên phòng khám.");
+        }
+        if ("doctor".equals(roleCode)) {
+            throw new IllegalArgumentException("Hồ sơ bác sĩ cần có khoa và chuyên môn. Vui lòng liên hệ quản trị viên để được tạo hồ sơ.");
+        }
+        String phone = req.phone != null && !req.phone.isBlank() ? req.phone.trim() : null;
+        if (phone != null && !phone.equals(user.getPhone())) {
+            if (userRepository.existsByPhone(phone)) {
+                throw new IllegalArgumentException("Số điện thoại '" + phone + "' đã được sử dụng.");
+            }
+            user.setPhone(phone);
+            userRepository.save(user);
+        }
+        StaffCreateRequest staff = new StaffCreateRequest();
+        staff.userId = user.getId();
+        staff.roleCode = roleCode;
+        staff.fullName = req.fullName;
+        staff.gender = req.gender;
+        staff.dateOfBirth = req.dateOfBirth;
+        staff.idCardNumber = req.idCardNumber;
+        staff.address = req.address;
+        return saveNewStaff(staff, user.getId(), ipAddress);
+    }
+
+    /** Không kiểm tra quyền: nơi gọi phải kiểm tra trước */
+    StaffResponse saveNewStaff(StaffCreateRequest req, Long actorUserId, String ipAddress) {
         if (req.fullName == null || req.fullName.trim().isEmpty()) {
             throw new IllegalArgumentException("Họ tên nhân viên không được để trống.");
         }
@@ -83,11 +136,16 @@ public class StaffSchedulingService {
                 throw new IllegalArgumentException("Tên đăng nhập '" + req.username + "' đã tồn tại trong hệ thống.");
             }
 
+            String email = AccountEmailValidator.normalize(req.email);
+            if (userRepository.findFirstByEmailIgnoreCase(email).isPresent()) {
+                throw new IllegalArgumentException("Email '" + email + "' đã được sử dụng.");
+            }
+
             User newUser = new User();
             newUser.setUsername(req.username.trim());
             String rawPassword = (req.password != null && !req.password.trim().isEmpty()) ? req.password.trim() : "123456";
             newUser.setPasswordHash(passwordEncoder.encode(rawPassword));
-            newUser.setEmail(req.email != null && !req.email.isBlank() ? req.email.trim() : null);
+            newUser.setEmail(email);
             newUser.setPhone(req.phone != null && !req.phone.isBlank() ? req.phone.trim() : null);
             newUser.setIsActive(true);
             newUser.setIsVerified(true);
@@ -143,7 +201,7 @@ public class StaffSchedulingService {
         staff.setFullName(req.fullName.trim());
         staff.setGender(req.gender.toUpperCase());
         staff.setDateOfBirth(req.dateOfBirth);
-        staff.setIdCardNumber(req.idCardNumber != null ? req.idCardNumber.trim() : null);
+        staff.setIdCardNumber(req.idCardNumber != null && !req.idCardNumber.isBlank() ? req.idCardNumber.trim() : null);
         staff.setAddress(req.address != null ? req.address.trim() : null);
         staff.setQualification(req.qualification != null ? req.qualification.trim() : null);
         staff.setHireDate(req.hireDate != null ? req.hireDate : LocalDate.now());
@@ -224,7 +282,14 @@ public class StaffSchedulingService {
         if (staff.getUserId() != null) {
             userRepository.findById(staff.getUserId()).ifPresent(u -> {
                 if (req.phone != null) u.setPhone(req.phone.trim());
-                if (req.email != null) u.setEmail(req.email.trim());
+                // Để trống thì giữ email cũ vì email là khóa ghép với tài khoản Keycloak/Google
+                if (req.email != null && !req.email.isBlank() && !req.email.trim().equalsIgnoreCase(u.getEmail())) {
+                    String email = AccountEmailValidator.normalize(req.email);
+                    if (userRepository.findFirstByEmailIgnoreCase(email).isPresent()) {
+                        throw new IllegalArgumentException("Email '" + email + "' đã được sử dụng.");
+                    }
+                    u.setEmail(email);
+                }
                 userRepository.save(u);
             });
         }
@@ -339,7 +404,10 @@ public class StaffSchedulingService {
                 res.email = u.getEmail();
                 res.phone = u.getPhone();
                 if (u.getRoles() != null && !u.getRoles().isEmpty()) {
-                    Role firstRole = u.getRoles().iterator().next();
+                    String staffRole = findStaffRole(u);
+                    Role firstRole = u.getRoles().stream()
+                            .filter(r -> r.getCode().equalsIgnoreCase(staffRole)).findFirst()
+                            .orElseGet(() -> u.getRoles().iterator().next());
                     res.roleCode = firstRole.getCode();
                     res.roleName = firstRole.getName();
                 }
@@ -618,25 +686,35 @@ public class StaffSchedulingService {
         }
 
         // Kiểm tra nhân sự đã có lịch trong ca và ngày này chưa
-        if (staffScheduleRepository.existsByStaffIdAndShiftIdAndWorkDate(req.staffId, req.shiftId, req.workDate)) {
+        Optional<StaffSchedule> existing = staffScheduleRepository.findByStaffIdAndShiftIdAndWorkDate(req.staffId, req.shiftId, req.workDate);
+        if (existing.filter(s -> !"CANCELLED".equalsIgnoreCase(s.getStatus())).isPresent()) {
             Staff s = staffRepository.findById(req.staffId).orElse(null);
             String name = s != null ? s.getFullName() : "Nhân viên";
             throw new IllegalArgumentException("Nhân viên " + name + " đã được phân lịch trong ca này vào ngày " + req.workDate);
         }
 
+        if (leaveSwapRequestRepository.existsByStaffIdAndRequestTypeAndStatusAndLeaveDateAndScheduleIdIsNull(
+                req.staffId, "LEAVE", "APPROVED", req.workDate)) {
+            throw new IllegalArgumentException("Nhân viên đã được duyệt nghỉ phép ngày " + req.workDate + ", không thể xếp ca.");
+        }
+
+        requireShiftNotEnded(req.shiftId, req.workDate);
+        Long roomId = resolveRoom(req);
+
         // Kiểm tra phòng khám đã có người trực ca này chưa (nếu có chọn phòng)
-        if (req.roomId != null && req.roomId > 0) {
-            if (staffScheduleRepository.existsByRoomIdAndShiftIdAndWorkDate(req.roomId, req.shiftId, req.workDate)) {
-                ClinicRoom r = clinicRoomRepository.findById(req.roomId).orElse(null);
+        if (roomId != null) {
+            if (isRoomBusy(roomId, req)) {
+                ClinicRoom r = clinicRoomRepository.findById(roomId).orElse(null);
                 String roomName = r != null ? r.getName() : "Phòng";
                 throw new IllegalArgumentException(roomName + " đã có bác sĩ/nhân sự được phân công trực trong ca này.");
             }
         }
 
-        StaffSchedule schedule = new StaffSchedule();
+        // Ca này từng bị hủy thì mở lại dòng cũ
+        StaffSchedule schedule = existing.orElseGet(StaffSchedule::new);
         schedule.setStaffId(req.staffId);
         schedule.setShiftId(req.shiftId);
-        schedule.setRoomId(req.roomId);
+        schedule.setRoomId(roomId);
         schedule.setWorkDate(req.workDate);
         schedule.setNote(req.note);
         schedule.setStatus("SCHEDULED");
@@ -647,6 +725,35 @@ public class StaffSchedulingService {
                 "{\"staffId\":" + saved.getStaffId() + ",\"date\":\"" + saved.getWorkDate() + "\"}", ipAddress));
 
         return toScheduleResponse(saved);
+    }
+
+    private boolean isRoomBusy(Long roomId, ScheduleCreateRequest req) {
+        return staffScheduleRepository.existsByRoomIdAndShiftIdAndWorkDateAndStatusNot(roomId, req.shiftId, req.workDate, "CANCELLED");
+    }
+
+    /**
+     * Bác sĩ trực tại phòng thuộc khoa của mình: không chọn phòng thì tự gắn phòng còn trống, chọn phòng khoa khác thì từ chối.
+     * Nhân sự khác, hoặc bác sĩ chưa có khoa, giữ nguyên phòng được chọn.
+     */
+    private Long resolveRoom(ScheduleCreateRequest req) {
+        Long requested = req.roomId != null && req.roomId > 0 ? req.roomId : null;
+        Long departmentId = staffRepository.findById(req.staffId).filter(s -> s.getDepartmentId() != null)
+                .filter(s -> userRepository.findById(s.getUserId()).map(u -> "doctor".equals(findStaffRole(u))).orElse(false))
+                .map(Staff::getDepartmentId).orElse(null);
+        if (departmentId == null) return requested;
+
+        List<ClinicRoom> rooms = clinicRoomRepository.findByDepartmentId(departmentId).stream()
+                .sorted(Comparator.comparing(ClinicRoom::getRoomNumber)).toList();
+        if (requested != null) {
+            if (rooms.stream().noneMatch(r -> r.getId().equals(requested))) {
+                throw new IllegalArgumentException("Phòng đã chọn không thuộc khoa làm việc của bác sĩ.");
+            }
+            return requested;
+        }
+        List<ClinicRoom> usable = rooms.stream().filter(r -> Boolean.TRUE.equals(r.getIsAvailable())).toList();
+        if (usable.isEmpty()) return null; // Khoa chưa có phòng hoạt động: vẫn xếp ca, phân phòng sau
+        return usable.stream().map(ClinicRoom::getId).filter(id -> !isRoomBusy(id, req)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Các phòng của khoa đã có người trực trong ca này."));
     }
 
     @Transactional
@@ -671,6 +778,14 @@ public class StaffSchedulingService {
         StaffSchedule schedule = staffScheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy lịch làm việc ID: " + scheduleId));
 
+        boolean moved = (req.shiftId != null && !req.shiftId.equals(schedule.getShiftId()))
+                || (req.workDate != null && !req.workDate.equals(schedule.getWorkDate()));
+        if (moved) {
+            requireNoAttendance(scheduleId);
+            requireShiftNotEnded(req.shiftId != null ? req.shiftId : schedule.getShiftId(),
+                    req.workDate != null ? req.workDate : schedule.getWorkDate());
+        }
+
         if (req.shiftId != null) schedule.setShiftId(req.shiftId);
         if (req.roomId != null) schedule.setRoomId(req.roomId);
         if (req.workDate != null) schedule.setWorkDate(req.workDate);
@@ -684,16 +799,42 @@ public class StaffSchedulingService {
         return toScheduleResponse(saved);
     }
 
+    private void requireShiftNotEnded(Long shiftId, LocalDate workDate) {
+        workShiftRepository.findById(shiftId).ifPresent(shift -> {
+            if (!LocalDateTime.now(clock).isBefore(workDate.atTime(shift.getEndTime()))) {
+                throw new IllegalArgumentException(shift.getName() + " ngày "
+                        + workDate.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) + " đã kết thúc, không thể xếp lịch.");
+            }
+        });
+    }
+
+    /** Số lịch hẹn chưa khám của bác sĩ nằm trong ca */
+    public long countPendingAppointments(Long scheduleId) {
+        StaffSchedule schedule = staffScheduleRepository.findById(scheduleId).orElse(null);
+        WorkShift shift = findShift(scheduleId);
+        if (shift == null || LocalDateTime.now(clock).isAfter(schedule.getWorkDate().atTime(shift.getEndTime()))) return 0;
+        return appointmentRepository.findByDoctorIdAndAppointmentDateOrderByAppointmentTimeAsc(schedule.getStaffId(), schedule.getWorkDate()).stream()
+                .filter(a -> !Set.of("CANCELLED", "COMPLETED", "NO_SHOW").contains(a.getStatus()))
+                .filter(a -> !a.getAppointmentTime().isBefore(shift.getStartTime()) && a.getAppointmentTime().isBefore(shift.getEndTime()))
+                .count();
+    }
+
+    /** Hủy ca nhưng giữ lại dòng lịch để tra cứu, và để hệ thống đặt hẹn biết bác sĩ nghỉ ca này */
     @Transactional
-    public void deleteSchedule(Long scheduleId, Long actorUserId, String ipAddress) {
+    public void cancelSchedule(Long scheduleId, Long actorUserId, String ipAddress) {
         authService.validateAdminOrManager(actorUserId);
 
         StaffSchedule schedule = staffScheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy lịch làm việc ID: " + scheduleId));
 
-        staffScheduleRepository.delete(schedule);
+        if ("CANCELLED".equalsIgnoreCase(schedule.getStatus())) {
+            throw new IllegalArgumentException("Ca này đã được hủy trước đó.");
+        }
+        requireNoAttendance(scheduleId);
+        schedule.setStatus("CANCELLED");
+        staffScheduleRepository.save(schedule);
 
-        auditLogRepository.save(new AuditLog(actorUserId, "DELETE_SCHEDULE", "staff_schedules", String.valueOf(scheduleId),
+        auditLogRepository.save(new AuditLog(actorUserId, "CANCEL_SCHEDULE", "staff_schedules", String.valueOf(scheduleId),
                 "{\"staffId\":" + schedule.getStaffId() + ",\"date\":\"" + schedule.getWorkDate() + "\"}", ipAddress));
     }
 
@@ -773,6 +914,13 @@ public class StaffSchedulingService {
         }
 
         String type = req.requestType != null ? req.requestType.toUpperCase() : "LEAVE";
+        if ("LEAVE".equals(type) && req.leaveDate == null && req.scheduleId == null) {
+            throw new IllegalArgumentException("Vui lòng chọn ngày hoặc ca xin nghỉ.");
+        }
+        if (req.scheduleId != null && staffScheduleRepository.findById(req.scheduleId)
+                .filter(s -> staff.getId().equals(s.getStaffId())).isEmpty()) {
+            throw new IllegalArgumentException("Ca làm việc đã chọn không phải của bạn.");
+        }
 
         LeaveSwapRequest lsr = new LeaveSwapRequest();
         lsr.setStaffId(staff.getId());
@@ -820,6 +968,9 @@ public class StaffSchedulingService {
         LeaveSwapRequest lsr = leaveSwapRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy yêu cầu nghỉ/đổi ca ID: " + requestId));
 
+        if (!"PENDING".equalsIgnoreCase(lsr.getStatus())) {
+            throw new IllegalArgumentException("Yêu cầu này đã được xét duyệt trước đó.");
+        }
         String newStatus = req.status != null ? req.status.toUpperCase() : "APPROVED";
         lsr.setStatus(newStatus);
         lsr.setReviewerId(actorUserId);
@@ -829,16 +980,21 @@ public class StaffSchedulingService {
         // Nếu duyệt, tự động xử lý cập nhật lịch trực
         if ("APPROVED".equalsIgnoreCase(newStatus)) {
             if ("LEAVE".equalsIgnoreCase(lsr.getRequestType())) {
-                if (lsr.getScheduleId() != null) {
-                    staffScheduleRepository.findById(lsr.getScheduleId()).ifPresent(s -> {
-                        s.setStatus("CANCELLED");
-                        s.setNote("Đã duyệt nghỉ phép: " + lsr.getReason());
-                        staffScheduleRepository.save(s);
-                    });
+                // Đơn chỉ chọn ngày: hủy mọi ca trong ngày đó; ca đã chấm công thì giữ nguyên
+                List<StaffSchedule> leaveSchedules = lsr.getScheduleId() != null
+                        ? staffScheduleRepository.findById(lsr.getScheduleId()).stream().toList()
+                        : staffScheduleRepository.findByStaffIdAndWorkDate(lsr.getStaffId(), lsr.getLeaveDate());
+                String note = "Đã duyệt nghỉ phép: " + lsr.getReason();
+                for (StaffSchedule s : leaveSchedules) {
+                    if (attendanceRepository.existsByScheduleId(s.getId())) continue;
+                    s.setStatus("CANCELLED");
+                    s.setNote(note.length() > 255 ? note.substring(0, 255) : note);
+                    staffScheduleRepository.save(s);
                 }
             } else if ("SWAP".equalsIgnoreCase(lsr.getRequestType())) {
                 // Đổi ca
                 if (lsr.getScheduleId() != null && lsr.getTargetStaffId() != null) {
+                    requireNoAttendance(lsr.getScheduleId());
                     staffScheduleRepository.findById(lsr.getScheduleId()).ifPresent(s -> {
                         s.setStaffId(lsr.getTargetStaffId());
                         s.setNote("Đã đổi ca từ nhân viên ID " + lsr.getStaffId());
@@ -906,92 +1062,72 @@ public class StaffSchedulingService {
     // =========================================================================
     // UC-NS07: Chấm công (Tác nhân: Nhân viên)
     // =========================================================================
+    /** Số phút trễ hoặc về sớm được bỏ qua */
+    private static final int GRACE_MINUTES = 15;
+
+    private Clock clock = Clock.systemDefaultZone();
+
+    private record ShiftSlot(StaffSchedule schedule, WorkShift shift) {}
+
     @Transactional
     public AttendanceResponse checkIn(Long actorUserId, AttendanceCheckInRequest req, String ipAddress) {
-        Staff staff = staffRepository.findByUserId(actorUserId)
-                .orElseThrow(() -> new IllegalArgumentException("Tài khoản chưa được liên kết hồ sơ nhân viên để thực hiện chấm công."));
+        Staff staff = requireStaffProfile(actorUserId);
+        LocalDateTime now = LocalDateTime.now(clock);
 
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
-
-        // Kiểm tra đã chấm công hôm nay chưa
-        Optional<Attendance> existingOpt = attendanceRepository.findByStaffIdAndAttendanceDate(staff.getId(), today);
-        if (existingOpt.isPresent()) {
-            Attendance existing = existingOpt.get();
-            if (existing.getCheckInTime() != null) {
-                return toAttendanceResponse(existing);
-            }
+        List<Attendance> todayRecords = attendanceRepository.findByStaffIdAndAttendanceDateOrderByCheckInTimeAsc(staff.getId(), now.toLocalDate());
+        if (todayRecords.stream().anyMatch(StaffSchedulingService::isOpen)) {
+            throw new IllegalArgumentException("Bạn đang trong ca làm việc. Vui lòng check-out trước khi vào ca mới.");
+        }
+        ShiftSlot slot = findNextShift(staff.getId(), now);
+        if (slot == null && !todayRecords.isEmpty()) {
+            throw new IllegalArgumentException("Bạn đã chấm công xong các ca hôm nay.");
         }
 
-        // Tìm lịch làm việc hôm nay để xác định ca và giờ bắt đầu
-        List<StaffSchedule> schedules = staffScheduleRepository.findByStaffIdAndWorkDate(staff.getId(), today);
-        StaffSchedule schedule = schedules.isEmpty() ? null : schedules.get(0);
-
-        String status = "ON_TIME";
-        if (schedule != null) {
-            WorkShift shift = workShiftRepository.findById(schedule.getShiftId()).orElse(null);
-            if (shift != null) {
-                LocalTime expectedStart = shift.getStartTime();
-                // Ân hạn 15 phút
-                if (now.toLocalTime().isAfter(expectedStart.plusMinutes(15))) {
-                    status = "LATE";
-                }
-            }
-        }
-
-        Attendance attendance = existingOpt.orElseGet(() -> {
-            Attendance att = new Attendance();
-            att.setStaffId(staff.getId());
-            att.setAttendanceDate(today);
-            return att;
-        });
-
-        attendance.setScheduleId(schedule != null ? schedule.getId() : null);
+        Attendance attendance = newAttendance(staff.getId(), now.toLocalDate(), slot);
         attendance.setCheckInTime(now);
-        attendance.setStatus(status);
-        if (req != null && req.notes != null) attendance.setNotes(req.notes);
-
+        attendance.setStatus(evaluate(attendance, slot != null ? slot.shift() : null));
+        if (req != null) addNote(attendance, req.notes);
         Attendance saved = attendanceRepository.save(attendance);
 
         auditLogRepository.save(new AuditLog(actorUserId, "CHECK_IN", "attendances", String.valueOf(saved.getId()),
-                "{\"status\":\"" + status + "\"}", ipAddress));
+                "{\"status\":\"" + saved.getStatus() + "\"}", ipAddress));
 
         return toAttendanceResponse(saved);
     }
 
     @Transactional
     public AttendanceResponse checkOut(Long actorUserId, AttendanceCheckOutRequest req, String ipAddress) {
-        Staff staff = staffRepository.findByUserId(actorUserId)
-                .orElseThrow(() -> new IllegalArgumentException("Tài khoản chưa được liên kết hồ sơ nhân viên."));
+        Staff staff = requireStaffProfile(actorUserId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDate today = now.toLocalDate();
 
-        LocalDate today = LocalDate.now();
-        LocalDateTime now = LocalDateTime.now();
+        Attendance attendance = attendanceRepository.findByStaffIdAndAttendanceDateOrderByCheckInTimeAsc(staff.getId(), today)
+                .stream().filter(StaffSchedulingService::isOpen).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Bạn chưa check-in, hoặc đã check-out ca hôm nay rồi."));
+        WorkShift shift = findShift(attendance.getScheduleId());
 
-        Attendance attendance = attendanceRepository.findByStaffIdAndAttendanceDate(staff.getId(), today)
-                .orElseThrow(() -> new IllegalArgumentException("Bạn chưa thực hiện Check-in vào ca hôm nay."));
+        // Làm liền nhiều ca mà chỉ check-out một lần: đã qua nửa ca kế tiếp thì tính là có làm ca đó
+        if (shift != null) {
+            for (ShiftSlot next : findPendingShifts(staff.getId(), today)) {
+                LocalTime start = next.shift().getStartTime();
+                LocalDateTime middle = today.atTime(start)
+                        .plus(Duration.between(start, next.shift().getEndTime()).dividedBy(2));
+                if (start.isBefore(shift.getEndTime()) || now.isBefore(middle)) continue;
+
+                attendance.setCheckOutTime(today.atTime(shift.getEndTime()));
+                attendance.setStatus(evaluate(attendance, shift));
+                attendanceRepository.save(attendance);
+
+                attendance = newAttendance(staff.getId(), today, next);
+                attendance.setCheckInTime(today.atTime(start));
+                addNote(attendance, "Làm liền từ " + shift.getName());
+                shift = next.shift();
+            }
+        }
 
         attendance.setCheckOutTime(now);
-
-        // Kiểm tra về sớm nếu có ca
-        if (attendance.getScheduleId() != null) {
-            staffScheduleRepository.findById(attendance.getScheduleId()).ifPresent(s -> {
-                workShiftRepository.findById(s.getShiftId()).ifPresent(shift -> {
-                    LocalTime expectedEnd = shift.getEndTime();
-                    if (now.toLocalTime().isBefore(expectedEnd.minusMinutes(15))) {
-                        if ("LATE".equalsIgnoreCase(attendance.getStatus())) {
-                            attendance.setStatus("LATE_AND_EARLY_LEAVE");
-                        } else {
-                            attendance.setStatus("EARLY_LEAVE");
-                        }
-                    }
-                });
-            });
-        }
-
-        if (req != null && req.notes != null) {
-            attendance.setNotes((attendance.getNotes() != null ? attendance.getNotes() + " | " : "") + req.notes);
-        }
-
+        attendance.setStatus(evaluate(attendance, shift));
+        if (req != null) addNote(attendance, req.notes);
         Attendance saved = attendanceRepository.save(attendance);
 
         auditLogRepository.save(new AuditLog(actorUserId, "CHECK_OUT", "attendances", String.valueOf(saved.getId()),
@@ -1000,32 +1136,212 @@ public class StaffSchedulingService {
         return toAttendanceResponse(saved);
     }
 
+    public AttendanceTodayResponse getTodayAttendance(Long actorUserId) {
+        Staff staff = requireStaffProfile(actorUserId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Attendance> records = attendanceRepository.findByStaffIdAndAttendanceDateOrderByCheckInTimeAsc(staff.getId(), now.toLocalDate());
+        Attendance open = records.stream().filter(StaffSchedulingService::isOpen).findFirst().orElse(null);
+        ShiftSlot next = findNextShift(staff.getId(), now);
+
+        AttendanceTodayResponse res = new AttendanceTodayResponse();
+        res.action = open != null ? "CHECK_OUT" : next != null || records.isEmpty() ? "CHECK_IN" : "DONE";
+        if (open != null) {
+            res.current = toAttendanceResponse(open);
+        } else if (!records.isEmpty()) {
+            res.current = toAttendanceResponse(records.get(records.size() - 1));
+        }
+        if (next != null) {
+            res.nextShiftName = next.shift().getName();
+            res.nextStartTime = next.shift().getStartTime();
+            res.nextEndTime = next.shift().getEndTime();
+        }
+        return res;
+    }
+
+    /** Quản lý sửa công khi nhân viên quên chấm hoặc chấm sai; luôn lưu người sửa và lý do */
+    @Transactional
+    public AttendanceResponse adjustAttendance(AttendanceAdjustRequest req, Long actorUserId, String ipAddress) {
+        authService.validateAdminOrManager(actorUserId);
+        String reason = req.reason != null ? req.reason.trim() : "";
+        if (reason.isEmpty()) throw new IllegalArgumentException("Vui lòng nhập lý do sửa công.");
+        if (reason.length() > 255) throw new IllegalArgumentException("Lý do sửa công tối đa 255 ký tự.");
+        if (req.checkInTime == null) throw new IllegalArgumentException("Vui lòng nhập giờ vào.");
+        if (req.checkOutTime != null && !req.checkOutTime.isAfter(req.checkInTime)) {
+            throw new IllegalArgumentException("Giờ ra phải sau giờ vào.");
+        }
+
+        Attendance attendance;
+        if (req.attendanceId != null) {
+            attendance = attendanceRepository.findById(req.attendanceId)
+                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy dữ liệu chấm công."));
+        } else if (req.scheduleId != null) {
+            StaffSchedule schedule = staffScheduleRepository.findById(req.scheduleId)
+                    .filter(s -> !"CANCELLED".equalsIgnoreCase(s.getStatus()))
+                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ca làm việc, hoặc ca đã bị hủy."));
+            attendance = attendanceRepository.findByScheduleId(schedule.getId())
+                    .orElseGet(() -> newAttendance(schedule.getStaffId(), schedule.getWorkDate(), new ShiftSlot(schedule, null)));
+        } else {
+            throw new IllegalArgumentException("Vui lòng chọn ca cần sửa công.");
+        }
+
+        Long staffId = attendance.getStaffId();
+        if (staffRepository.findByUserId(actorUserId).filter(s -> s.getId().equals(staffId)).isPresent()) {
+            throw new IllegalArgumentException("Bạn không thể tự sửa công của mình. Vui lòng nhờ quản lý khác.");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime checkIn = attendance.getAttendanceDate().atTime(req.checkInTime);
+        LocalDateTime checkOut = req.checkOutTime != null ? attendance.getAttendanceDate().atTime(req.checkOutTime) : null;
+        if (checkIn.isAfter(now) || (checkOut != null && checkOut.isAfter(now))) {
+            throw new IllegalArgumentException("Giờ vào và giờ ra không được ở tương lai.");
+        }
+
+        String before = attendance.getCheckInTime() + " - " + attendance.getCheckOutTime();
+        attendance.setCheckInTime(checkIn);
+        attendance.setCheckOutTime(checkOut);
+        attendance.setStatus(evaluate(attendance, findShift(attendance.getScheduleId())));
+        attendance.setAdjustedBy(actorUserId);
+        attendance.setAdjustReason(reason);
+        attendance.setAdjustedAt(now);
+        Attendance saved = attendanceRepository.save(attendance);
+
+        auditLogRepository.save(new AuditLog(actorUserId, "ADJUST_ATTENDANCE", "attendances", String.valueOf(saved.getId()),
+                "{\"before\":\"" + before + "\",\"after\":\"" + checkIn + " - " + checkOut + "\"}", ipAddress));
+
+        return toAttendanceResponse(saved);
+    }
+
     public List<AttendanceResponse> getMyAttendance(Long actorUserId, LocalDate startDate, LocalDate endDate) {
-        Staff staff = staffRepository.findByUserId(actorUserId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hồ sơ nhân viên cho tài khoản hiện tại."));
+        Staff staff = requireStaffProfile(actorUserId);
+        LocalDate today = LocalDate.now(clock);
+        LocalDate start = startDate != null ? startDate : today.minusDays(30);
+        LocalDate end = endDate != null ? endDate : today;
 
-        LocalDate start = startDate != null ? startDate : LocalDate.now().minusDays(30);
-        LocalDate end = endDate != null ? endDate : LocalDate.now();
-
-        return attendanceRepository.findByStaffIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(staff.getId(), start, end)
-                .stream().map(this::toAttendanceResponse).collect(Collectors.toList());
+        return withAbsences(
+                attendanceRepository.findByStaffIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(staff.getId(), start, end),
+                staffScheduleRepository.findByStaffIdAndWorkDateBetweenOrderByWorkDateAsc(staff.getId(), start, end));
     }
 
     public List<AttendanceResponse> getAllAttendances(LocalDate startDate, LocalDate endDate, Long departmentId, Long staffId) {
-        LocalDate start = startDate != null ? startDate : LocalDate.now().minusDays(7);
-        LocalDate end = endDate != null ? endDate : LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
+        LocalDate start = startDate != null ? startDate : today.minusDays(7);
+        LocalDate end = endDate != null ? endDate : today;
 
-        List<Attendance> list = attendanceRepository.findByAttendanceDateBetweenOrderByAttendanceDateDesc(start, end);
-        Map<Long, Staff> staffMap = staffRepository.findAll().stream().collect(Collectors.toMap(Staff::getId, s -> s, (a, b) -> a));
+        Set<Long> staffIds = staffRepository.findAll().stream()
+                .filter(s -> staffId == null || staffId <= 0 || staffId.equals(s.getId()))
+                .filter(s -> departmentId == null || departmentId <= 0 || departmentId.equals(s.getDepartmentId()))
+                .map(Staff::getId).collect(Collectors.toSet());
 
-        return list.stream().filter(a -> {
-            if (staffId != null && staffId > 0 && !staffId.equals(a.getStaffId())) return false;
-            if (departmentId != null && departmentId > 0) {
-                Staff s = staffMap.get(a.getStaffId());
-                if (s == null || !departmentId.equals(s.getDepartmentId())) return false;
-            }
-            return true;
-        }).map(this::toAttendanceResponse).collect(Collectors.toList());
+        return withAbsences(
+                attendanceRepository.findByAttendanceDateBetweenOrderByAttendanceDateDesc(start, end)
+                        .stream().filter(a -> staffIds.contains(a.getStaffId())).toList(),
+                staffScheduleRepository.findByWorkDateBetweenOrderByWorkDateAscShiftIdAsc(start, end)
+                        .stream().filter(s -> staffIds.contains(s.getStaffId())).toList());
+    }
+
+    /** Ghép thêm dòng "Vắng" cho các ca đã kết thúc mà không có chấm công */
+    private List<AttendanceResponse> withAbsences(List<Attendance> attendances, List<StaffSchedule> schedules) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Map<Long, WorkShift> shifts = workShiftRepository.findAll().stream().collect(Collectors.toMap(WorkShift::getId, s -> s));
+        Set<Long> attended = attendances.stream().map(Attendance::getScheduleId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        List<AttendanceResponse> result = new ArrayList<>(attendances.stream().map(this::toAttendanceResponse).toList());
+        for (StaffSchedule s : schedules) {
+            WorkShift shift = shifts.get(s.getShiftId());
+            if (shift == null || attended.contains(s.getId()) || "CANCELLED".equalsIgnoreCase(s.getStatus())
+                    || now.isBefore(s.getWorkDate().atTime(shift.getEndTime()))) continue;
+            Attendance absent = newAttendance(s.getStaffId(), s.getWorkDate(), new ShiftSlot(s, shift));
+            absent.setStatus("ABSENT");
+            result.add(toAttendanceResponse(absent));
+        }
+        result.sort(Comparator.comparing((AttendanceResponse r) -> r.attendanceDate).reversed()
+                .thenComparing(r -> r.staffName, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(r -> r.expectedStartTime, Comparator.nullsLast(Comparator.naturalOrder())));
+        return result;
+    }
+
+    private Staff requireStaffProfile(Long userId) {
+        return staffRepository.findByUserId(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Tài khoản chưa được liên kết hồ sơ nhân viên để thực hiện chấm công."));
+    }
+
+    private void requireNoAttendance(Long scheduleId) {
+        if (attendanceRepository.existsByScheduleId(scheduleId)) {
+            throw new IllegalArgumentException("Ca này đã có dữ liệu chấm công nên không thể hủy hoặc chuyển.");
+        }
+    }
+
+    private static boolean isOpen(Attendance a) {
+        return a.getCheckInTime() != null && a.getCheckOutTime() == null;
+    }
+
+    private WorkShift findShift(Long scheduleId) {
+        if (scheduleId == null) return null;
+        return staffScheduleRepository.findById(scheduleId)
+                .flatMap(s -> workShiftRepository.findById(s.getShiftId())).orElse(null);
+    }
+
+    private Attendance newAttendance(Long staffId, LocalDate date, ShiftSlot slot) {
+        Attendance attendance = new Attendance();
+        attendance.setStaffId(staffId);
+        attendance.setAttendanceDate(date);
+        attendance.setScheduleId(slot != null ? slot.schedule().getId() : null);
+        return attendance;
+    }
+
+    /** Các ca trong ngày chưa hủy và chưa chấm công, theo giờ bắt đầu */
+    private List<ShiftSlot> findPendingShifts(Long staffId, LocalDate date) {
+        return staffScheduleRepository.findByStaffIdAndWorkDate(staffId, date).stream()
+                .filter(s -> !"CANCELLED".equalsIgnoreCase(s.getStatus()))
+                .filter(s -> !attendanceRepository.existsByScheduleId(s.getId()))
+                .map(s -> new ShiftSlot(s, workShiftRepository.findById(s.getShiftId()).orElse(null)))
+                .filter(slot -> slot.shift() != null)
+                .sorted(Comparator.comparing(slot -> slot.shift().getStartTime()))
+                .toList();
+    }
+
+    /** Ca sẽ được chấm nếu check-in lúc này; ca sắp hết trong 30 phút thì nhường cho ca sau */
+    private ShiftSlot findNextShift(Long staffId, LocalDateTime now) {
+        List<ShiftSlot> slots = findPendingShifts(staffId, now.toLocalDate()).stream()
+                .filter(slot -> now.toLocalTime().isBefore(slot.shift().getEndTime())).toList();
+        if (slots.isEmpty()) return null;
+        boolean almostOver = !now.toLocalTime().isBefore(slots.get(0).shift().getEndTime().minusMinutes(30));
+        return almostOver && slots.size() > 1 ? slots.get(1) : slots.get(0);
+    }
+
+    private static int minutesLate(Attendance a, WorkShift shift) {
+        if (a.getCheckInTime() == null) return 0;
+        return (int) Math.max(0, Duration.between(a.getAttendanceDate().atTime(shift.getStartTime()), a.getCheckInTime()).toMinutes());
+    }
+
+    private static int minutesEarly(Attendance a, WorkShift shift) {
+        if (a.getCheckOutTime() == null) return 0;
+        return (int) Math.max(0, Duration.between(a.getCheckOutTime(), a.getAttendanceDate().atTime(shift.getEndTime())).toMinutes());
+    }
+
+    private static String evaluate(Attendance a, WorkShift shift) {
+        if (shift == null) return "UNSCHEDULED";
+        boolean late = minutesLate(a, shift) > GRACE_MINUTES;
+        boolean early = minutesEarly(a, shift) > GRACE_MINUTES;
+        return late && early ? "LATE_AND_EARLY_LEAVE" : late ? "LATE" : early ? "EARLY_LEAVE" : "ON_TIME";
+    }
+
+    /** Thời gian làm thực tế, chỉ tính trong khung giờ của ca (đến sớm, về muộn không cộng thêm) */
+    private static Integer minutesWorked(Attendance a, WorkShift shift) {
+        if (a.getCheckInTime() == null || a.getCheckOutTime() == null) return null;
+        LocalDateTime from = a.getCheckInTime();
+        LocalDateTime to = a.getCheckOutTime();
+        if (shift != null) {
+            LocalDateTime start = a.getAttendanceDate().atTime(shift.getStartTime());
+            LocalDateTime end = a.getAttendanceDate().atTime(shift.getEndTime());
+            if (from.isBefore(start)) from = start;
+            if (to.isAfter(end)) to = end;
+        }
+        return (int) Math.max(0, Duration.between(from, to).toMinutes());
+    }
+
+    private static void addNote(Attendance a, String text) {
+        if (text == null || text.isBlank()) return;
+        a.setNotes(a.getNotes() != null && !a.getNotes().isBlank() ? a.getNotes() + " | " + text.trim() : text.trim());
     }
 
     private AttendanceResponse toAttendanceResponse(Attendance a) {
@@ -1038,6 +1354,10 @@ public class StaffSchedulingService {
         res.checkOutTime = a.getCheckOutTime();
         res.status = a.getStatus();
         res.notes = a.getNotes();
+        res.adjustReason = a.getAdjustReason();
+        if (a.getAdjustedBy() != null) {
+            userRepository.findById(a.getAdjustedBy()).ifPresent(u -> res.adjustedByName = u.getUsername());
+        }
 
         staffRepository.findById(a.getStaffId()).ifPresent(s -> {
             res.staffCode = s.getStaffCode();
@@ -1047,15 +1367,18 @@ public class StaffSchedulingService {
             }
         });
 
-        if (a.getScheduleId() != null) {
-            staffScheduleRepository.findById(a.getScheduleId()).ifPresent(s -> {
-                workShiftRepository.findById(s.getShiftId()).ifPresent(ws -> {
-                    res.shiftName = ws.getName();
-                    res.expectedStartTime = ws.getStartTime();
-                    res.expectedEndTime = ws.getEndTime();
-                });
-            });
+        WorkShift shift = findShift(a.getScheduleId());
+        res.workedMinutes = minutesWorked(a, shift);
+        LocalDateTime due = a.getAttendanceDate().plusDays(1).atStartOfDay();
+        if (shift != null) {
+            res.shiftName = shift.getName();
+            res.expectedStartTime = shift.getStartTime();
+            res.expectedEndTime = shift.getEndTime();
+            res.lateMinutes = minutesLate(a, shift);
+            res.earlyMinutes = minutesEarly(a, shift);
+            due = a.getAttendanceDate().atTime(shift.getEndTime());
         }
+        res.missingCheckOut = isOpen(a) && LocalDateTime.now(clock).isAfter(due);
 
         return res;
     }

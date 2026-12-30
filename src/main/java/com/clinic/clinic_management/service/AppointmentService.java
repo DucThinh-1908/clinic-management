@@ -34,6 +34,8 @@ public class AppointmentService {
     private final AuditLogRepository auditLogRepository;
 
     @Autowired
+    private final AuthService authService;
+
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             AppointmentReminderRepository reminderRepository,
@@ -45,8 +47,10 @@ public class AppointmentService {
             WorkShiftRepository workShiftRepository,
             ClinicRoomRepository clinicRoomRepository,
             UserRepository userRepository,
-            AuditLogRepository auditLogRepository
+            AuditLogRepository auditLogRepository,
+            AuthService authService
     ) {
+        this.authService = authService;
         this.appointmentRepository = appointmentRepository;
         this.reminderRepository = reminderRepository;
         this.patientRepository = patientRepository;
@@ -132,8 +136,9 @@ public class AppointmentService {
                     current = current.plusMinutes(30);
                 }
             }
-        } else {
-            // Trường hợp bác sĩ chưa có lịch phân ca cụ thể trong bảng staff_schedules,
+        } else if (schedules.isEmpty()) {
+            // Trường hợp bác sĩ chưa có lịch phân ca cụ thể trong bảng staff_schedules
+            // (mọi ca đều bị hủy thì bác sĩ nghỉ, không có khung giờ nào),
             // sinh các khung giờ hành chính chuẩn để hỗ trợ đặt hẹn
             for (WorkShift shift : getDefaultShifts()) {
                 LocalTime current = shift.getStartTime();
@@ -206,6 +211,20 @@ public class AppointmentService {
      */
     private boolean isPastSlot(LocalDate date, LocalTime time) {
         return !LocalDateTime.of(date, time).isAfter(LocalDateTime.now());
+    }
+
+    /**
+     * Ngày đã phân ca thì chỉ nhận hẹn trong các ca chưa hủy; ngày chưa phân ca thì nhận theo giờ chuẩn
+     */
+    private void requireDoctorOnShift(Long doctorId, LocalDate date, LocalTime time) {
+        List<StaffSchedule> schedules = staffScheduleRepository.findByStaffIdAndWorkDate(doctorId, date);
+        boolean onShift = schedules.isEmpty() || schedules.stream()
+                .filter(s -> !"CANCELLED".equalsIgnoreCase(s.getStatus()))
+                .map(s -> workShiftRepository.findById(s.getShiftId()).orElse(null))
+                .anyMatch(w -> w != null && !time.isBefore(w.getStartTime()) && time.isBefore(w.getEndTime()));
+        if (!onShift) {
+            throw new IllegalArgumentException("Bác sĩ không có ca làm việc vào khung giờ này. Vui lòng chọn khung giờ hoặc bác sĩ khác.");
+        }
     }
 
     /**
@@ -310,6 +329,7 @@ public class AppointmentService {
         if (req.getDoctorId() != null) {
             doctor = staffRepository.findById(req.getDoctorId())
                     .orElseThrow(() -> new IllegalArgumentException("Bác sĩ không tồn tại với ID: " + req.getDoctorId()));
+            requireDoctorOnShift(doctor.getId(), req.getAppointmentDate(), req.getAppointmentTime());
 
             boolean isBooked = appointmentRepository.existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndStatusNotIn(
                     doctor.getId(),
@@ -460,6 +480,9 @@ public class AppointmentService {
         Long targetDoctorId = req.getNewDoctorId() != null ? req.getNewDoctorId() : appointment.getDoctorId();
 
         if (targetDoctorId != null) {
+            if (!isSameTime || !targetDoctorId.equals(appointment.getDoctorId())) {
+                requireDoctorOnShift(targetDoctorId, req.getNewDate(), req.getNewTime());
+            }
             boolean isConflict = appointmentRepository.existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndIdNotAndStatusNotIn(
                     targetDoctorId,
                     req.getNewDate(),
@@ -748,12 +771,11 @@ public class AppointmentService {
             Optional<Patient> existing = patientRepository.findByPhone(cleanPhone);
             if (existing.isPresent()) {
                 Patient p = existing.get();
-                // Nếu hồ sơ chưa gắn userId và người đặt là tài khoản bệnh nhân (không phải nhân viên) -> tự động liên kết
-                if (p.getUserId() == null && actorUserId != null
-                        && staffRepository.findByUserId(actorUserId).isEmpty()
-                        && patientRepository.findByUserId(actorUserId).isEmpty()) {
-                    p.setUserId(actorUserId);
-                    p = patientRepository.save(p);
+                // Số điện thoại do người dùng tự nhập nên không chứng minh được đó là hồ sơ của họ:
+                // tài khoản không phải nhân viên không được tự liên kết hay đặt lịch trên hồ sơ có sẵn này
+                if (!authService.hasAnyAuthority(actorUserId, StaffAccess.ANY_STAFF)) {
+                    throw new IllegalArgumentException("Số điện thoại '" + cleanPhone + "' đã thuộc về một hồ sơ bệnh nhân khác. "
+                            + "Vui lòng dùng số khác hoặc liên hệ lễ tân để liên kết hồ sơ với tài khoản của bạn.");
                 }
                 return p;
             }

@@ -241,6 +241,24 @@ public class StaffSchedulingDtos {
         public String notes;
     }
 
+    /** Quản lý sửa công: theo dòng chấm công có sẵn, hoặc theo ca bị vắng (chưa có dòng chấm công) */
+    public static class AttendanceAdjustRequest {
+        public Long attendanceId;
+        public Long scheduleId;
+        public LocalTime checkInTime;
+        public LocalTime checkOutTime;
+        public String reason;
+    }
+
+    /** Tình trạng chấm công hôm nay của người đang đăng nhập */
+    public static class AttendanceTodayResponse {
+        public String action; // CHECK_IN, CHECK_OUT, DONE
+        public AttendanceResponse current; // Lượt đang mở, hoặc lượt gần nhất
+        public String nextShiftName; // Ca sẽ được chấm khi check-in, null nếu không có ca
+        public LocalTime nextStartTime;
+        public LocalTime nextEndTime;
+    }
+
     public static class AttendanceResponse {
         public Long id;
         public Long staffId;
@@ -256,7 +274,14 @@ public class StaffSchedulingDtos {
         public LocalDate attendanceDate;
         public LocalDateTime checkInTime;
         public LocalDateTime checkOutTime;
-        public String status; // ON_TIME, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT
+        public String status; // ON_TIME, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT, UNSCHEDULED
         public String notes;
+
+        public Integer lateMinutes;
+        public Integer earlyMinutes;
+        public Integer workedMinutes; // Thời gian làm trong khung giờ của ca
+        public boolean missingCheckOut;
+        public String adjustReason;
+        public String adjustedByName;
     }
 }

@@ -1,28 +1,27 @@
 package com.clinic.clinic_management.controller;
 
 import com.clinic.clinic_management.dto.MedicalExaminationDtos.MedicalRecordSummaryDto;
-import com.clinic.clinic_management.entity.Patient;
-import com.clinic.clinic_management.repository.PatientRepository;
 import com.clinic.clinic_management.service.MedicalExaminationService;
+import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/medical-records")
 public class MedicalRecordController {
 
     private final MedicalExaminationService medicalExaminationService;
-    private final PatientRepository patientRepository;
+    private final PatientAccessService patientAccessService;
 
     @Autowired
     public MedicalRecordController(MedicalExaminationService medicalExaminationService,
-                                   PatientRepository patientRepository) {
+                                   PatientAccessService patientAccessService) {
         this.medicalExaminationService = medicalExaminationService;
-        this.patientRepository = patientRepository;
+        this.patientAccessService = patientAccessService;
     }
 
     /**
@@ -41,12 +40,7 @@ public class MedicalRecordController {
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<List<MedicalRecordSummaryDto>> getMedicalRecordsByPatient(
             @PathVariable Long patientId) {
-        Long effectivePatientId = patientId;
-        // Nếu client truyền vào userId của bệnh nhân
-        Optional<Patient> pOpt = patientRepository.findByUserId(patientId);
-        if (pOpt.isPresent()) {
-            effectivePatientId = pOpt.get().getId();
-        }
+        Long effectivePatientId = patientAccessService.resolvePatientId(patientId, StaffAccess.ANY_STAFF);
         List<MedicalRecordSummaryDto> list = medicalExaminationService.getPatientMedicalHistory(effectivePatientId);
         return ResponseEntity.ok(list);
     }
@@ -58,6 +52,7 @@ public class MedicalRecordController {
     public ResponseEntity<?> getMedicalRecordDetail(@PathVariable Long id) {
         try {
             MedicalRecordSummaryDto record = medicalExaminationService.getMedicalRecordById(id);
+            patientAccessService.requirePatientAccess(record.getPatientId(), StaffAccess.ANY_STAFF);
             return ResponseEntity.ok(record);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();

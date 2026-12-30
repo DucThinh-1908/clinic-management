@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { getEmailError } from '../utils/email'
 import { useLocation } from 'react-router-dom'
 import type {
   AuthUser,
@@ -9,7 +10,45 @@ import type {
   ScheduleItem,
   LeaveSwapItem,
   AttendanceItem,
+  AttendanceToday,
 } from '../types'
+
+const toLocalDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+const isShiftOver = (date: string, shift: WorkShiftItem) => new Date(`${date}T${shift.endTime}`) <= new Date()
+
+const formatTime = (value?: string) =>
+  value ? new Date(value).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '---'
+
+const formatMinutes = (minutes?: number | null) =>
+  minutes == null ? '---' : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`
+
+const AttendanceBadge: React.FC<{ item: AttendanceItem }> = ({ item }) => {
+  const late = `Trễ ${item.lateMinutes ?? 0} phút`
+  const early = `Về sớm ${item.earlyMinutes ?? 0} phút`
+  const labels: Record<string, string> = {
+    ON_TIME: 'Đúng giờ',
+    LATE: late,
+    EARLY_LEAVE: early,
+    LATE_AND_EARLY_LEAVE: `${late}, ${early.toLowerCase()}`,
+    ABSENT: 'Vắng',
+    UNSCHEDULED: 'Ngoài lịch',
+  }
+  const tone = (status: string) =>
+    status === 'ON_TIME'
+      ? { background: '#dcfce7', color: '#166534' }
+      : status === 'UNSCHEDULED'
+        ? { background: '#fef3c7', color: '#92400e' }
+        : { background: '#fee2e2', color: '#991b1b' }
+  const pill = { padding: '3px 8px', borderRadius: '12px', fontSize: '12px', fontWeight: 700, whiteSpace: 'nowrap' as const }
+  return (
+    <span style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
+      <span style={{ ...pill, ...tone(item.status) }}>{labels[item.status] || item.status}</span>
+      {item.missingCheckOut && <span style={{ ...pill, background: '#fef3c7', color: '#92400e' }}>Chưa check-out</span>}
+    </span>
+  )
+}
 
 interface StaffSchedulingPageProps {
   currentUser: AuthUser | null
@@ -83,6 +122,8 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   // TAB 1: NHÂN SỰ (UC-NS01, UC-NS02)
   // =========================================================================
   const [staffList, setStaffList] = useState<StaffItem[]>([])
+  // Nhân sự đang làm việc cho các ô chọn; tách khỏi staffList vì bảng đó phụ thuộc bộ lọc của tab Hồ sơ nhân viên
+  const [activeStaff, setActiveStaff] = useState<StaffItem[]>([])
   const [staffSearch, setStaffSearch] = useState('')
   const [staffStatusFilter, setStaffStatusFilter] = useState('ALL')
   const [staffDeptFilter, setStaffDeptFilter] = useState<number | ''>('')
@@ -108,7 +149,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
     idCardNumber: '',
     address: '',
     qualification: '',
-    hireDate: new Date().toISOString().split('T')[0],
+    hireDate: toLocalDate(new Date()),
     departmentId: '' as number | '',
     licenseNumber: '',
     specialty: '',
@@ -142,9 +183,54 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
     }
   }, [activeTab, staffStatusFilter, staffDeptFilter])
 
+  const loadActiveStaff = async () => {
+    try {
+      const res = await fetch('/api/staff?status=ACTIVE')
+      if (!res.ok) throw new Error()
+      setActiveStaff(await res.json())
+    } catch {
+      showNotification('Không thể tải danh sách nhân sự để chọn.', true)
+    }
+  }
+
+  const loadActiveRooms = async () => {
+    try {
+      const res = await fetch('/api/rooms')
+      if (!res.ok) throw new Error()
+      const data: ClinicRoomItem[] = await res.json()
+      setActiveRooms(data.filter((r) => r.isAvailable))
+    } catch {
+      showNotification('Không thể tải danh sách phòng khám.', true)
+    }
+  }
+
+  const loadShifts = async () => {
+    try {
+      const res = await fetch('/api/shifts')
+      if (!res.ok) throw new Error()
+      setShifts(await res.json())
+    } catch {
+      showNotification('Không thể tải danh sách ca làm việc.', true)
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab === 'schedules' || activeTab === 'leave-swap') {
+      loadActiveStaff()
+      loadActiveRooms()
+      loadShifts()
+    }
+  }, [activeTab])
+
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!currentUser) return
+
+    const emailError = getEmailError(formStaff.email)
+    if (emailError) {
+      showNotification(emailError, true)
+      return
+    }
 
     try {
       setLoading(true)
@@ -391,15 +477,16 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   // =========================================================================
   const [schedules, setSchedules] = useState<ScheduleItem[]>([])
   const [shifts, setShifts] = useState<WorkShiftItem[]>([])
+  const [activeRooms, setActiveRooms] = useState<ClinicRoomItem[]>([])
   const [scheduleStartDate, setScheduleStartDate] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() - 2)
-    return d.toISOString().split('T')[0]
+    return toLocalDate(d)
   })
   const [scheduleEndDate, setScheduleEndDate] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() + 12)
-    return d.toISOString().split('T')[0]
+    return toLocalDate(d)
   })
   const [scheduleStaffFilter, setScheduleStaffFilter] = useState<number | ''>('')
   const [scheduleDeptFilter, setScheduleDeptFilter] = useState<number | ''>('')
@@ -408,22 +495,22 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   const [showScheduleModal, setShowScheduleModal] = useState(false)
   const [scheduleForm, setScheduleForm] = useState({
     staffId: '' as number | '',
-    shiftId: 1,
+    shiftId: '' as number | '',
     roomId: '' as number | '',
-    workDate: new Date().toISOString().split('T')[0],
+    workDate: toLocalDate(new Date()),
     note: '',
   })
 
-  const loadSchedulesAndShifts = async () => {
+  const loadSchedules = async () => {
     try {
       setLoading(true)
       let url = `/api/schedules?startDate=${scheduleStartDate}&endDate=${scheduleEndDate}`
       if (scheduleStaffFilter) url += `&staffId=${scheduleStaffFilter}`
       if (scheduleDeptFilter) url += `&departmentId=${scheduleDeptFilter}`
 
-      const [schedRes, shiftRes] = await Promise.all([fetch(url), fetch('/api/shifts')])
-      if (schedRes.ok) setSchedules(await schedRes.json())
-      if (shiftRes.ok) setShifts(await shiftRes.json())
+      const res = await fetch(url)
+      if (!res.ok) throw new Error()
+      setSchedules(await res.json())
     } catch {
       showNotification('Không thể tải lịch làm việc.', true)
     } finally {
@@ -433,9 +520,30 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
 
   useEffect(() => {
     if (activeTab === 'schedules') {
-      loadSchedulesAndShifts()
+      loadSchedules()
     }
   }, [activeTab, scheduleStartDate, scheduleEndDate, scheduleStaffFilter, scheduleDeptFilter])
+
+  // Bác sĩ trực tại phòng thuộc khoa của mình; nhân sự khác được chọn phòng bất kỳ
+  const getDoctorDepartmentId = (staffId: number | '') => {
+    const staff = activeStaff.find((s) => s.id === staffId)
+    return staff?.roleCode?.toLowerCase() === 'doctor' ? staff.departmentId : undefined
+  }
+  const getScheduleRooms = (staffId: number | '') => {
+    const departmentId = getDoctorDepartmentId(staffId)
+    return departmentId ? activeRooms.filter((r) => r.departmentId === departmentId) : activeRooms
+  }
+  const handleScheduleStaffChange = (staffId: number | '') => {
+    const rooms = getDoctorDepartmentId(staffId) ? getScheduleRooms(staffId) : []
+    setScheduleForm({ ...scheduleForm, staffId, roomId: rooms.length === 1 ? rooms[0].id : '' })
+  }
+  // Giữ ca đang chọn nếu ngày mới vẫn còn, không thì lấy ca gần nhất chưa kết thúc
+  const pickShift = (date: string, current: number | '') => {
+    const open = shifts.filter((s) => !isShiftOver(date, s))
+    return open.some((s) => s.id === current) ? current : open[0]?.id ?? ''
+  }
+  const scheduleDoctorDeptId = getDoctorDepartmentId(scheduleForm.staffId)
+  const scheduleRooms = getScheduleRooms(scheduleForm.staffId)
 
   const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -458,7 +566,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
       if (res.ok && data.success) {
         showNotification(data.message)
         setShowScheduleModal(false)
-        loadSchedulesAndShifts()
+        loadSchedules()
       } else {
         showNotification(data.message || 'Phân lịch thất bại.', true)
       }
@@ -469,14 +577,19 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
     }
   }
 
-  const handleDeleteSchedule = async (id: number) => {
-    if (!currentUser || !window.confirm('Bạn có chắc chắn muốn hủy ca làm việc này không?')) return
+  const handleCancelSchedule = async (id: number, force = false) => {
+    if (!currentUser) return
+    if (!force && !window.confirm('Bạn có chắc chắn muốn hủy ca làm việc này không?')) return
     try {
-      const res = await fetch(`/api/schedules/${id}?actorUserId=${currentUser.id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/schedules/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' })
       const data = await res.json()
       if (res.ok && data.success) {
         showNotification(data.message)
-        loadSchedulesAndShifts()
+        loadSchedules()
+      } else if (data.needsConfirm) {
+        if (window.confirm(`${data.message} Bạn vẫn muốn hủy ca? Lễ tân sẽ phải đổi bác sĩ hoặc đổi giờ cho các lịch hẹn này.`)) {
+          await handleCancelSchedule(id, true)
+        }
       } else {
         showNotification(data.message || 'Không thể hủy lịch làm việc.', true)
       }
@@ -494,7 +607,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   const [leaveSwapForm, setLeaveSwapForm] = useState({
     requestType: 'LEAVE' as 'LEAVE' | 'SWAP',
     scheduleId: '' as number | '',
-    leaveDate: new Date().toISOString().split('T')[0],
+    leaveDate: toLocalDate(new Date()),
     targetStaffId: '' as number | '',
     targetDate: '',
     targetShiftId: '' as number | '',
@@ -552,7 +665,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
         setLeaveSwapForm({
           requestType: 'LEAVE',
           scheduleId: '',
-          leaveDate: new Date().toISOString().split('T')[0],
+          leaveDate: toLocalDate(new Date()),
           targetStaffId: '',
           targetDate: '',
           targetShiftId: '',
@@ -601,19 +714,76 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
   const [attendanceSubTab, setAttendanceSubTab] = useState<'my' | 'all'>('my')
   const [myAttendances, setMyAttendances] = useState<AttendanceItem[]>([])
   const [allAttendances, setAllAttendances] = useState<AttendanceItem[]>([])
-  const [todayAttendance, setTodayAttendance] = useState<AttendanceItem | null>(null)
+  const [today, setToday] = useState<AttendanceToday | null>(null)
+  const todayAttendance = today?.current
+  const [adjustItem, setAdjustItem] = useState<AttendanceItem | null>(null)
+  const [adjustForm, setAdjustForm] = useState({ checkInTime: '', checkOutTime: '', reason: '' })
+  const [adjustError, setAdjustError] = useState('')
   const [attendanceNote, setAttendanceNote] = useState('')
+
+  const loadToday = async () => {
+    try {
+      const res = await fetch('/api/attendance/today')
+      setToday(res.ok ? await res.json() : null)
+    } catch {
+      // Ignored
+    }
+  }
+
+  // Ô chấm công nhanh ở đầu trang hiện trên mọi tab
+  useEffect(() => {
+    if (isStaff) loadToday()
+  }, [])
+
+  const openAdjustModal = (item: AttendanceItem) => {
+    setAdjustError('')
+    setAdjustItem(item)
+    setAdjustForm({
+      checkInTime: item.checkInTime?.slice(11, 16) || item.expectedStartTime?.slice(0, 5) || '',
+      checkOutTime: item.checkOutTime?.slice(11, 16) || '',
+      reason: '',
+    })
+  }
+
+  const handleAdjustAttendance = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!adjustItem) return
+    try {
+      setLoading(true)
+      setAdjustError('')
+      const res = await fetch('/api/attendance/adjust', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attendanceId: adjustItem.id,
+          scheduleId: adjustItem.scheduleId,
+          checkInTime: adjustForm.checkInTime,
+          checkOutTime: adjustForm.checkOutTime || null,
+          reason: adjustForm.reason,
+        }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success) {
+        showNotification(data.message)
+        setAdjustItem(null)
+        loadAllAttendance()
+      } else {
+        setAdjustError(data.message || 'Sửa công thất bại.')
+      }
+    } catch {
+      setAdjustError('Lỗi kết nối khi sửa công.')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const loadMyAttendance = async () => {
     if (!currentUser) return
+    loadToday()
     try {
       const res = await fetch(`/api/attendance/my?actorUserId=${currentUser.id}`)
       if (res.ok) {
-        const data: AttendanceItem[] = await res.json()
-        setMyAttendances(data)
-        const todayStr = new Date().toISOString().split('T')[0]
-        const todayFound = data.find((a) => a.attendanceDate === todayStr) || null
-        setTodayAttendance(todayFound)
+        setMyAttendances(await res.json())
       }
     } catch {
       // Ignored
@@ -710,7 +880,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
               <span style={{ fontSize: '13px', fontWeight: 650, color: '#374151' }}>
                 Chấm công hôm nay:
               </span>
-              {todayAttendance && todayAttendance.checkInTime ? (
+              {today && today.action !== 'CHECK_IN' && todayAttendance?.checkInTime ? (
                 <span style={{ fontSize: '12.5px', background: '#dcfce7', color: '#166534', padding: '4px 10px', borderRadius: '20px', fontWeight: 700 }}>
                   Đã vào ca ({new Date(todayAttendance.checkInTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })})
                   {todayAttendance.checkOutTime ? ` - Ra ca (${new Date(todayAttendance.checkOutTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })})` : ''}
@@ -902,7 +1072,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                       idCardNumber: '',
                       address: '',
                       qualification: '',
-                      hireDate: new Date().toISOString().split('T')[0],
+                      hireDate: toLocalDate(new Date()),
                       departmentId: '',
                       licenseNumber: '',
                       specialty: '',
@@ -1252,13 +1422,13 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                   style={{ width: '200px' }}
                 >
                   <option value="">Tất cả nhân sự / bác sĩ</option>
-                  {staffList.map((s) => (
+                  {activeStaff.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.fullName} ({s.staffCode})
                     </option>
                   ))}
                 </select>
-                <button className="btn btn-outline btn-sm" onClick={loadSchedulesAndShifts}>
+                <button className="btn btn-outline btn-sm" onClick={loadSchedules}>
                   Lọc lịch
                 </button>
               </div>
@@ -1268,10 +1438,10 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                   className="btn btn-primary"
                   onClick={() => {
                     setScheduleForm({
-                      staffId: staffList[0]?.id || '',
-                      shiftId: shifts[0]?.id || 1,
-                      roomId: rooms[0]?.id || '',
-                      workDate: new Date().toISOString().split('T')[0],
+                      staffId: '',
+                      shiftId: pickShift(toLocalDate(new Date()), ''),
+                      roomId: '',
+                      workDate: toLocalDate(new Date()),
                       note: '',
                     })
                     setShowScheduleModal(true)
@@ -1371,13 +1541,15 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                         </td>
                         {isManager && (
                           <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                            <button
-                              className="btn btn-light btn-sm"
-                              style={{ color: '#dc2626' }}
-                              onClick={() => handleDeleteSchedule(sc.id)}
-                            >
-                              Hủy ca
-                            </button>
+                            {sc.status !== 'CANCELLED' && (
+                              <button
+                                className="btn btn-light btn-sm"
+                                style={{ color: '#dc2626' }}
+                                onClick={() => handleCancelSchedule(sc.id)}
+                              >
+                                Hủy ca
+                              </button>
+                            )}
                           </td>
                         )}
                       </tr>
@@ -1576,11 +1748,11 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                     style={{ width: '240px' }}
                   />
 
-                  {!todayAttendance || !todayAttendance.checkInTime ? (
+                  {!today || today.action === 'CHECK_IN' ? (
                     <button className="btn btn-primary" onClick={handleCheckIn} disabled={loading}>
                       Điểm danh vào ca (Check-in)
                     </button>
-                  ) : !todayAttendance.checkOutTime ? (
+                  ) : today.action === 'CHECK_OUT' ? (
                     <button className="btn btn-primary" onClick={handleCheckOut} disabled={loading} style={{ background: '#0284c7' }}>
                       Điểm danh ra ca (Check-out)
                     </button>
@@ -1593,30 +1765,31 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
               </div>
 
               {/* Thông tin trạng thái hôm nay */}
-              {todayAttendance && todayAttendance.checkInTime && (
-                <div style={{ marginTop: '20px', padding: '16px', background: '#f8fafc', borderRadius: '12px', display: 'flex', gap: '24px', flexWrap: 'wrap', fontSize: '14px' }}>
-                  <div>
-                    Giờ vào: <strong>{new Date(todayAttendance.checkInTime).toLocaleTimeString('vi-VN')}</strong>
-                  </div>
-                  {todayAttendance.checkOutTime && (
+              {today && (
+                <div style={{ marginTop: '20px', padding: '16px', background: '#f8fafc', borderRadius: '12px', display: 'flex', gap: '12px 24px', flexWrap: 'wrap', alignItems: 'center', fontSize: '14px' }}>
+                  {todayAttendance?.checkInTime && (
+                    <>
+                      <div>Ca: <strong>{todayAttendance.shiftName || 'Ngoài lịch'}</strong></div>
+                      <div>Giờ vào: <strong>{formatTime(todayAttendance.checkInTime)}</strong></div>
+                      {todayAttendance.checkOutTime && (
+                        <div>Giờ ra: <strong>{formatTime(todayAttendance.checkOutTime)}</strong></div>
+                      )}
+                      <AttendanceBadge item={todayAttendance} />
+                    </>
+                  )}
+                  {today.action === 'CHECK_IN' && (
                     <div>
-                      Giờ ra: <strong>{new Date(todayAttendance.checkOutTime).toLocaleTimeString('vi-VN')}</strong>
+                      {today.nextShiftName ? (
+                        <>
+                          Ca sẽ chấm: <strong>{today.nextShiftName} ({today.nextStartTime?.slice(0, 5)} - {today.nextEndTime?.slice(0, 5)})</strong>
+                        </>
+                      ) : (
+                        <span style={{ color: '#b45309', fontWeight: 600 }}>
+                          Bạn không có ca nào sắp tới hôm nay. Nếu check-in, lượt này sẽ được ghi là "Ngoài lịch".
+                        </span>
+                      )}
                     </div>
                   )}
-                  <div>
-                    Đánh giá:{' '}
-                    <span
-                      style={{
-                        padding: '2px 8px',
-                        borderRadius: '10px',
-                        fontWeight: 700,
-                        background: todayAttendance.status === 'ON_TIME' ? '#dcfce7' : '#fee2e2',
-                        color: todayAttendance.status === 'ON_TIME' ? '#166534' : '#991b1b',
-                      }}
-                    >
-                      {todayAttendance.status === 'ON_TIME' ? 'Đúng giờ' : 'Đi trễ / Về sớm'}
-                    </span>
-                  </div>
                 </div>
               )}
             </div>
@@ -1652,20 +1825,22 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                       <th style={{ padding: '12px 14px' }}>Ca trực</th>
                       <th style={{ padding: '12px 14px' }}>Giờ vào</th>
                       <th style={{ padding: '12px 14px' }}>Giờ ra</th>
+                      <th style={{ padding: '12px 14px' }}>Giờ làm</th>
                       <th style={{ padding: '12px 14px' }}>Đánh giá</th>
                       <th style={{ padding: '12px 14px' }}>Ghi chú</th>
+                      {attendanceSubTab === 'all' && <th style={{ padding: '12px 14px' }} />}
                     </tr>
                   </thead>
                   <tbody>
                     {(attendanceSubTab === 'my' ? myAttendances : allAttendances).length === 0 ? (
                       <tr>
-                        <td colSpan={attendanceSubTab === 'all' ? 8 : 6} style={{ textAlign: 'center', padding: '36px', color: '#94a3b8' }}>
+                        <td colSpan={attendanceSubTab === 'all' ? 10 : 7} style={{ textAlign: 'center', padding: '36px', color: '#94a3b8' }}>
                           Chưa có dữ liệu chấm công.
                         </td>
                       </tr>
                     ) : (
                       (attendanceSubTab === 'my' ? myAttendances : allAttendances).map((att) => (
-                        <tr key={att.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <tr key={att.id ?? `absent-${att.scheduleId}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                           <td style={{ padding: '12px 14px', fontWeight: 700 }}>
                             {new Date(att.attendanceDate).toLocaleDateString('vi-VN')}
                           </td>
@@ -1677,34 +1852,98 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                           {attendanceSubTab === 'all' && (
                             <td style={{ padding: '12px 14px' }}>{att.departmentName || '---'}</td>
                           )}
-                          <td style={{ padding: '12px 14px' }}>{att.shiftName || 'Ca tiêu chuẩn'}</td>
+                          <td style={{ padding: '12px 14px' }}>{att.shiftName || 'Không có ca'}</td>
                           <td style={{ padding: '12px 14px', color: '#16a34a', fontWeight: 700 }}>
                             {att.checkInTime ? new Date(att.checkInTime).toLocaleTimeString('vi-VN') : '---'}
                           </td>
                           <td style={{ padding: '12px 14px', color: '#0284c7', fontWeight: 700 }}>
                             {att.checkOutTime ? new Date(att.checkOutTime).toLocaleTimeString('vi-VN') : '---'}
                           </td>
-                          <td style={{ padding: '12px 14px' }}>
-                            <span
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                background: att.status === 'ON_TIME' ? '#dcfce7' : '#fee2e2',
-                                color: att.status === 'ON_TIME' ? '#166534' : '#991b1b',
-                              }}
-                            >
-                              {att.status === 'ON_TIME' ? 'Đúng giờ' : 'Trễ / Về sớm'}
-                            </span>
+                          <td style={{ padding: '12px 14px' }}>{formatMinutes(att.workedMinutes)}</td>
+                          <td style={{ padding: '12px 14px' }}><AttendanceBadge item={att} /></td>
+                          <td style={{ padding: '12px 14px', color: '#64748b' }}>
+                            {att.notes || (att.adjustReason ? '' : '---')}
+                            {att.adjustReason && (
+                              <div style={{ fontSize: '12px' }}>
+                                Sửa công{att.adjustedByName ? ` bởi ${att.adjustedByName}` : ''}: {att.adjustReason}
+                              </div>
+                            )}
                           </td>
-                          <td style={{ padding: '12px 14px', color: '#64748b' }}>{att.notes || '---'}</td>
+                          {attendanceSubTab === 'all' && (
+                            <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                              <button className="btn btn-outline btn-sm" onClick={() => openAdjustModal(att)} style={{ whiteSpace: 'nowrap' }}>
+                                Sửa công
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL SỬA CÔNG */}
+        {adjustItem && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: '460px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 750, margin: 0, color: 'var(--ink)' }}>Sửa công</h3>
+                <button className="modal-close" onClick={() => setAdjustItem(null)}>&times;</button>
+              </div>
+              <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#475569' }}>
+                <strong>{adjustItem.staffName}</strong> · {new Date(adjustItem.attendanceDate).toLocaleDateString('vi-VN')} ·{' '}
+                {adjustItem.shiftName
+                  ? `${adjustItem.shiftName} (${adjustItem.expectedStartTime?.slice(0, 5)} - ${adjustItem.expectedEndTime?.slice(0, 5)})`
+                  : 'Ngoài lịch'}
+              </p>
+              <form onSubmit={handleAdjustAttendance}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Giờ vào *</label>
+                    <input
+                      type="time"
+                      required
+                      className="form-control"
+                      value={adjustForm.checkInTime}
+                      onChange={(e) => setAdjustForm({ ...adjustForm, checkInTime: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Giờ ra</label>
+                    <input
+                      type="time"
+                      className="form-control"
+                      value={adjustForm.checkOutTime}
+                      onChange={(e) => setAdjustForm({ ...adjustForm, checkOutTime: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Lý do sửa công *</label>
+                  <textarea
+                    rows={3}
+                    required
+                    maxLength={255}
+                    className="form-control"
+                    value={adjustForm.reason}
+                    onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
+                    placeholder="Ví dụ: Nhân viên quên check-out, đã xác nhận với trưởng ca"
+                  />
+                </div>
+                {adjustError && (
+                  <div role="alert" style={{ background: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', padding: '10px 14px', borderRadius: '10px', marginBottom: '14px', fontSize: '13.5px', fontWeight: 600 }}>
+                    {adjustError}
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                  <button type="button" className="btn btn-light" onClick={() => setAdjustItem(null)}>Đóng</button>
+                  <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? 'Đang lưu...' : 'Lưu công'}</button>
+                </div>
+              </form>
             </div>
           </div>
         )}
@@ -1851,9 +2090,10 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">Email cơ quan</label>
+                    <label className="form-label">Email đăng nhập{showCreateStaffModal ? ' *' : ''}</label>
                     <input
                       type="email"
+                      required={showCreateStaffModal}
                       className="form-control"
                       value={formStaff.email}
                       onChange={(e) => setFormStaff({ ...formStaff, email: e.target.value })}
@@ -2157,10 +2397,10 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                     required
                     className="form-control"
                     value={scheduleForm.staffId}
-                    onChange={(e) => setScheduleForm({ ...scheduleForm, staffId: Number(e.target.value) })}
+                    onChange={(e) => handleScheduleStaffChange(e.target.value ? Number(e.target.value) : '')}
                   >
                     <option value="">-- Chọn bác sĩ / nhân viên --</option>
-                    {staffList.filter((s) => s.status === 'ACTIVE').map((s) => (
+                    {activeStaff.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.fullName} ({s.staffCode}) - {s.qualification || s.roleName || 'Bác sĩ'}
                       </option>
@@ -2174,8 +2414,11 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                     type="date"
                     required
                     className="form-control"
+                    min={toLocalDate(new Date())}
                     value={scheduleForm.workDate}
-                    onChange={(e) => setScheduleForm({ ...scheduleForm, workDate: e.target.value })}
+                    onChange={(e) =>
+                      setScheduleForm({ ...scheduleForm, workDate: e.target.value, shiftId: pickShift(e.target.value, scheduleForm.shiftId) })
+                    }
                   />
                 </div>
 
@@ -2187,11 +2430,15 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                     value={scheduleForm.shiftId}
                     onChange={(e) => setScheduleForm({ ...scheduleForm, shiftId: Number(e.target.value) })}
                   >
-                    {shifts.map((sh) => (
-                      <option key={sh.id} value={sh.id}>
-                        {sh.name} ({sh.startTime.slice(0, 5)} - {sh.endTime.slice(0, 5)})
-                      </option>
-                    ))}
+                    {scheduleForm.shiftId === '' && <option value="">-- Các ca trong ngày đã kết thúc, hãy chọn ngày khác --</option>}
+                    {shifts.map((sh) => {
+                      const over = isShiftOver(scheduleForm.workDate, sh)
+                      return (
+                        <option key={sh.id} value={sh.id} disabled={over}>
+                          {sh.name} ({sh.startTime.slice(0, 5)} - {sh.endTime.slice(0, 5)}){over ? ' - đã qua' : ''}
+                        </option>
+                      )
+                    })}
                   </select>
                 </div>
 
@@ -2202,13 +2449,25 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                     value={scheduleForm.roomId}
                     onChange={(e) => setScheduleForm({ ...scheduleForm, roomId: e.target.value ? Number(e.target.value) : '' })}
                   >
-                    <option value="">-- Tùy chọn (Chưa phân phòng) --</option>
-                    {rooms.filter((r) => r.isAvailable).map((r) => (
+                    <option value="">
+                      {!scheduleDoctorDeptId
+                        ? '-- Tùy chọn (Chưa phân phòng) --'
+                        : scheduleRooms.length
+                        ? '-- Tự gắn phòng còn trống của khoa --'
+                        : '-- Khoa chưa có phòng hoạt động --'}
+                    </option>
+                    {scheduleRooms.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.roomNumber} - {r.name} ({r.departmentName})
                       </option>
                     ))}
                   </select>
+                  {scheduleDoctorDeptId && (
+                    <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '6px' }}>
+                      Khoa làm việc: <strong>{activeStaff.find((s) => s.id === scheduleForm.staffId)?.departmentName}</strong>.{' '}
+                      {scheduleRooms.length ? 'Chỉ hiện phòng thuộc khoa này.' : 'Ca vẫn được lưu nhưng chưa có phòng.'}
+                    </div>
+                  )}
                 </div>
 
                 <div className="form-group">
@@ -2291,7 +2550,7 @@ export const StaffSchedulingPage: React.FC<StaffSchedulingPageProps> = ({ curren
                         onChange={(e) => setLeaveSwapForm({ ...leaveSwapForm, targetStaffId: Number(e.target.value) })}
                       >
                         <option value="">-- Chọn đồng nghiệp thỏa thuận --</option>
-                        {staffList.filter((s) => s.status === 'ACTIVE').map((s) => (
+                        {activeStaff.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.fullName} ({s.staffCode}) - {s.departmentName || 'Chung'}
                           </option>

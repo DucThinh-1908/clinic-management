@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { KEYCLOAK_URL } from '../keycloak'
+import { sortRoles } from '../utils/roles'
+import { getEmailError } from '../utils/email'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import type { AuthUser, RoleItem, PermissionItem, MedicalRecordAccessLog } from '../types'
 
@@ -22,9 +24,13 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
   const userRoles = (currentUser?.roles || []).map((r) => r.toLowerCase())
   const userPermissions = (currentUser?.permissions || []).map((p) => p.toUpperCase())
 
-  const hasUserPerm = userRoles.includes('admin') || userRoles.includes('manager') || userPermissions.includes('USER_VIEW') || userPermissions.includes('USER_CREATE')
-  const hasRolePerm = userRoles.includes('admin') || userRoles.includes('manager') || userPermissions.includes('ROLE_MANAGE') || userPermissions.includes('ROLE_ASSIGN')
-  const hasAuditPerm = userRoles.includes('admin') || userRoles.includes('manager') || userPermissions.includes('RECORD_ACCESS_VIEW')
+  const isAdmin = userRoles.includes('admin')
+  const isAdminOrManager = isAdmin || userRoles.includes('manager')
+  const hasUserPerm = isAdminOrManager || userPermissions.includes('USER_VIEW')
+  const canCreateAccount = isAdminOrManager || userPermissions.includes('USER_CREATE')
+  const canLockAccount = isAdminOrManager || userPermissions.includes('USER_LOCK')
+  const hasRolePerm = isAdmin || userPermissions.includes('ROLE_MANAGE') || userPermissions.includes('ROLE_ASSIGN')
+  const hasAuditPerm = isAdminOrManager || userPermissions.includes('RECORD_ACCESS_VIEW')
 
   const isAuthorized = Boolean(
     currentUser && (hasUserPerm || hasRolePerm || hasAuditPerm)
@@ -41,13 +47,8 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
 
   useEffect(() => {
     const tabFromPath = getTabFromPath(location.pathname)
-    if (tabFromPath === 'accounts' && !hasUserPerm) {
-      if (hasRolePerm) setActiveTab('roles')
-      else if (hasAuditPerm) setActiveTab('audit')
-      else setActiveTab('accounts')
-    } else {
-      setActiveTab(tabFromPath)
-    }
+    const allowed = { accounts: hasUserPerm, roles: hasRolePerm, audit: hasAuditPerm }
+    setActiveTab(allowed[tabFromPath] ? tabFromPath : hasUserPerm ? 'accounts' : hasRolePerm ? 'roles' : 'audit')
   }, [location.pathname, hasUserPerm, hasRolePerm, hasAuditPerm])
 
   const handleTabChange = (tab: 'accounts' | 'roles' | 'audit') => {
@@ -67,11 +68,12 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newEmail, setNewEmail] = useState('')
+  const [newEmailError, setNewEmailError] = useState<string | null>(null)
   const [newPhone, setNewPhone] = useState('')
   const [newRole, setNewRole] = useState('patient')
   const [newFullName, setNewFullName] = useState('')
-  const [newDoctorGender, setNewDoctorGender] = useState('')
-  const [newDoctorDeptId, setNewDoctorDeptId] = useState<number | ''>('')
+  const [newGender, setNewGender] = useState('')
+  const [newDeptId, setNewDeptId] = useState<number | ''>('')
   const [newDoctorSpecialty, setNewDoctorSpecialty] = useState('')
   const [newDoctorQualification, setNewDoctorQualification] = useState('')
   const [newDoctorLicenseNumber, setNewDoctorLicenseNumber] = useState('')
@@ -142,12 +144,11 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
     try {
       const [rRes, pRes] = await Promise.all([
         fetch('/api/admin/roles-permissions/roles?requesterId=' + (currentUser?.id || ''), { headers: getAuthHeaders() }),
-        fetch('/api/admin/roles-permissions/permissions?requesterId=' + (currentUser?.id || ''), { headers: getAuthHeaders() }),
+        hasRolePerm ? fetch('/api/admin/roles-permissions/permissions?requesterId=' + (currentUser?.id || ''), { headers: getAuthHeaders() }) : null,
       ])
-      if (rRes.ok && pRes.ok) {
-        setRoles(await rRes.json())
-        setPermissions(await pRes.json())
-      }
+      // Quản lý chỉ xem được danh mục vai trò để tạo tài khoản, không xem ma trận quyền
+      if (rRes.ok) setRoles(await rRes.json())
+      if (pRes?.ok) setPermissions(await pRes.json())
     } catch {
       console.error('Loi tai danh sach vai tro / quyen')
     }
@@ -181,7 +182,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
   useEffect(() => {
     if (isAuthorized) {
       if (hasUserPerm) loadAccounts()
-      if (hasRolePerm) loadRolesAndPermissions()
+      if (hasRolePerm || canCreateAccount) loadRolesAndPermissions()
       loadDepartments()
       if (hasAuditPerm) loadAccessLogs()
     }
@@ -203,6 +204,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
         const deletable = surplus.filter((a) => !a.hasStaffProfile && a.id !== currentUser?.id)
 
         if (
+          isAdmin &&
           deletable.length > 0 &&
           window.confirm(
             `${deletable.length} tài khoản có trong database nhưng không có trên Keycloak:\n\n` +
@@ -236,7 +238,12 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
     e.preventDefault()
     setAccountActionMessage(null)
 
-    if (newRole === 'doctor' && !newDoctorDeptId) {
+    const emailError = getEmailError(newEmail)
+    setNewEmailError(emailError)
+    if (emailError) return
+
+    const isStaffRole = newRole !== 'patient'
+    if (newRole === 'doctor' && !newDeptId) {
       setAccountActionMessage('Lỗi: Bác sĩ bắt buộc phải được gán Khoa/Phòng ban công tác.')
       return
     }
@@ -248,16 +255,16 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
         body: JSON.stringify({
           username: newUsername,
           password: newPassword,
-          email: newEmail,
+          email: newEmail.trim(),
           phone: newPhone,
           roleCodes: [newRole],
-          departmentId: newRole === 'doctor' && newDoctorDeptId ? Number(newDoctorDeptId) : undefined,
+          departmentId: isStaffRole && newDeptId ? Number(newDeptId) : undefined,
           specialty: newRole === 'doctor' ? newDoctorSpecialty.trim() || undefined : undefined,
           qualification: newRole === 'doctor' ? newDoctorQualification.trim() || undefined : undefined,
           licenseNumber: newRole === 'doctor' ? newDoctorLicenseNumber.trim() || undefined : undefined,
           consultationFee: newRole === 'doctor' && newDoctorConsultationFee ? Number(newDoctorConsultationFee) : undefined,
-          fullName: newFullName.trim() || undefined,
-          gender: newRole === 'doctor' ? newDoctorGender || undefined : undefined,
+          fullName: isStaffRole ? newFullName.trim() || undefined : undefined,
+          gender: isStaffRole ? newGender || undefined : undefined,
         }),
       })
       if (res.status === 401) {
@@ -273,8 +280,8 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
         setNewEmail('')
         setNewPhone('')
         setNewFullName('')
-        setNewDoctorGender('')
-        setNewDoctorDeptId('')
+        setNewGender('')
+        setNewDeptId('')
         setNewDoctorSpecialty('')
         setNewDoctorQualification('')
         setNewDoctorLicenseNumber('')
@@ -540,7 +547,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                   Danh sách tài khoản người dùng
                 </h2>
                 <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13.5px' }}>
-                  Tác nhân: Quản trị viên | Chức năng: Tạo tài khoản, khóa và mở khóa tài khoản
+                  Tác nhân: Quản trị viên, Quản lý | Chức năng: Tạo tài khoản, khóa và mở khóa tài khoản
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '12px' }}>
@@ -566,9 +573,11 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                 >
                   {isSyncing ? 'Đang đồng bộ...' : '🔄 Đồng bộ tài khoản'}
                 </button>
-                <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
-                  + Tạo tài khoản mới
-                </button>
+                {canCreateAccount && (
+                  <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
+                    + Tạo tài khoản mới
+                  </button>
+                )}
               </div>
             </div>
 
@@ -601,7 +610,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                         <td style={{ padding: '12px 16px', color: '#4b5563' }}>{acc.phone || '-'}</td>
                         <td style={{ padding: '12px 16px' }}>
                           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                            {acc.roles.map((r) => (
+                            {sortRoles(acc.roles).map((r) => (
                               <span
                                 key={r}
                                 style={{
@@ -635,12 +644,10 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                         <td style={{ padding: '12px 16px', textAlign: 'right' }}>
                           {(() => {
                             const isSelf = currentUser?.id === acc.id
-                            const isCurrentManagerOnly = Boolean(
-                              currentUser?.roles?.some((r) => r.toLowerCase() === 'manager') &&
-                              !currentUser?.roles?.some((r) => r.toLowerCase() === 'admin')
-                            )
+                            if (!canLockAccount) return null
+                            const isCurrentManagerOnly = !isAdmin
                             const isTargetAdmin = acc.roles?.some((r) => r.toLowerCase() === 'admin')
-                            const cannotLock = acc.isActive && (isSelf || (isCurrentManagerOnly && isTargetAdmin))
+                            const cannotLock = (acc.isActive && isSelf) || (isCurrentManagerOnly && isTargetAdmin)
                             const disabledTitle = isSelf
                               ? 'Không thể tự khóa tài khoản của chính mình'
                               : isCurrentManagerOnly && isTargetAdmin
@@ -866,7 +873,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                   <option value="">-- Chọn tài khoản --</option>
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.username} ({acc.roles.join(', ')})
+                      {acc.username} ({sortRoles(acc.roles).join(', ')})
                     </option>
                   ))}
                 </select>
@@ -1377,13 +1384,23 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                 </div>
 
                 <div className="field">
-                  <label>Email</label>
+                  <label>
+                    Email <span style={{ color: '#e53e3e' }}>*</span>
+                  </label>
                   <input
                     type="email"
                     value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="email@careplusclinic.vn"
+                    required
+                    onChange={(e) => {
+                      setNewEmail(e.target.value)
+                      setNewEmailError(null)
+                    }}
+                    onBlur={() => setNewEmailError(newEmail ? getEmailError(newEmail) : null)}
+                    placeholder="nguyenvana@gmail.com"
                   />
+                  {newEmailError && (
+                    <div style={{ color: '#9b1c1c', fontSize: '12.5px', marginTop: '4px' }}>{newEmailError}</div>
+                  )}
                 </div>
 
                 <div className="field">
@@ -1399,13 +1416,65 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                 <div className="field">
                   <label>Vai trò khởi tạo</label>
                   <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
-                    {roles.map((r) => (
+                    {roles.filter((r) => isAdmin || r.code !== 'admin').map((r) => (
                       <option key={r.code} value={r.code}>
                         {r.name} ({r.code})
                       </option>
                     ))}
                   </select>
                 </div>
+
+                {/* Hồ sơ nhân viên cho các vai trò nội bộ khác bác sĩ */}
+                {newRole !== 'patient' && newRole !== 'doctor' && (
+                  <div
+                    style={{
+                      marginTop: '14px',
+                      marginBottom: '18px',
+                      padding: '16px',
+                      background: '#f0fdfa',
+                      border: '1px solid #99f6e4',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f766e', textTransform: 'uppercase', marginBottom: '10px' }}>
+                      Hồ sơ nhân viên
+                    </div>
+                    <div className="field" style={{ marginBottom: '10px' }}>
+                      <label style={{ fontSize: '12px', fontWeight: 600 }}>
+                        Họ và tên <span style={{ color: '#e53e3e' }}>*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newFullName}
+                        onChange={(e) => setNewFullName(e.target.value)}
+                        placeholder="Ví dụ: Nguyễn Thị Mai"
+                      />
+                    </div>
+                    <div className="field" style={{ marginBottom: '10px' }}>
+                      <label style={{ fontSize: '12px', fontWeight: 600 }}>
+                        Giới tính <span style={{ color: '#e53e3e' }}>*</span>
+                      </label>
+                      <select required value={newGender} onChange={(e) => setNewGender(e.target.value)}>
+                        <option value="">-- Chọn giới tính --</option>
+                        <option value="MALE">Nam</option>
+                        <option value="FEMALE">Nữ</option>
+                        <option value="OTHER">Khác</option>
+                      </select>
+                    </div>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label style={{ fontSize: '12px', fontWeight: 600 }}>Khoa / Phòng ban (không bắt buộc)</label>
+                      <select value={newDeptId} onChange={(e) => setNewDeptId(e.target.value ? Number(e.target.value) : '')}>
+                        <option value="">-- Chưa phân bổ --</option>
+                        {departments.map((dept) => (
+                          <option key={dept.id} value={dept.id}>
+                            {dept.name} ({dept.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
 
                 {/* Phần thiết lập Khoa phòng & Chuyên môn khi chọn Bác sĩ */}
                 {newRole === 'doctor' && (
@@ -1429,10 +1498,10 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                       </label>
                       <select
                         required
-                        value={newDoctorDeptId}
+                        value={newDeptId}
                         onChange={(e) => {
                           const val = e.target.value ? Number(e.target.value) : ''
-                          setNewDoctorDeptId(val)
+                          setNewDeptId(val)
                           if (val && !newDoctorSpecialty) {
                             const dept = departments.find((d) => d.id === val)
                             if (dept) setNewDoctorSpecialty(dept.name)
@@ -1465,7 +1534,7 @@ export const AdminAccountPortal: React.FC<AdminAccountPortalProps> = ({ currentU
                       <label style={{ fontSize: '12px', fontWeight: 600 }}>
                         Giới tính <span style={{ color: '#e53e3e' }}>*</span>
                       </label>
-                      <select required value={newDoctorGender} onChange={(e) => setNewDoctorGender(e.target.value)}>
+                      <select required value={newGender} onChange={(e) => setNewGender(e.target.value)}>
                         <option value="">-- Chọn giới tính --</option>
                         <option value="MALE">Nam</option>
                         <option value="FEMALE">Nữ</option>

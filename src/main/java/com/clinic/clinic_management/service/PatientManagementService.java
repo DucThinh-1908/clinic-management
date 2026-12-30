@@ -113,10 +113,13 @@ public class PatientManagementService {
         patient.setDrugAllergies(request.getDrugAllergies() != null ? request.getDrugAllergies().trim() : null);
         patient.setIsActive(true);
 
-        // If requester is a patient user creating own profile, or specific userId provided
-        if (request.getUserId() != null) {
+        // Nhân viên được chọn tài khoản liên kết; người khác chỉ tạo được hồ sơ cho chính mình
+        if (hasAnyRole(requesterId, "receptionist", "doctor", "manager", "admin")) {
             patient.setUserId(request.getUserId());
-        } else if (requesterId != null && isPatientUser(requesterId)) {
+        } else {
+            if (patientRepository.findByUserId(requesterId).isPresent()) {
+                throw new IllegalArgumentException("Tài khoản của bạn đã có hồ sơ bệnh nhân.");
+            }
             patient.setUserId(requesterId);
         }
 
@@ -357,7 +360,8 @@ public class PatientManagementService {
         if (patient.getUserId() != null) {
             userRepository.findById(patient.getUserId()).ifPresent(u -> {
                 u.setPhone(phone);
-                if (patient.getEmail() != null) u.setEmail(patient.getEmail());
+                // Email tài khoản là khóa khớp với Keycloak: không ghi đè bằng email liên hệ trên hồ sơ
+                if ((u.getEmail() == null || u.getEmail().isBlank()) && patient.getEmail() != null) u.setEmail(patient.getEmail());
                 userRepository.save(u);
             });
         }
@@ -698,36 +702,13 @@ public class PatientManagementService {
         return generated;
     }
 
-    private boolean isPatientUser(Long userId) {
-        if (userId == null) return false;
-        return userRepository.findById(userId)
-                .map(u -> u.getRoles() != null && u.getRoles().stream()
-                        .anyMatch(r -> "patient".equalsIgnoreCase(r.getCode())))
-                .orElse(false);
-    }
-
     private boolean hasAnyRole(Long userId, String... roles) {
-        if (userId == null) return false;
-        return userRepository.findById(userId)
-                .map(u -> u.getRoles() != null && u.getRoles().stream()
-                        .anyMatch(r -> {
-                            String code = r.getCode().toLowerCase();
-                            for (String role : roles) {
-                                if (role.equalsIgnoreCase(code)) return true;
-                            }
-                            return false;
-                        }))
-                .orElse(false);
+        return authService.hasAnyAuthority(userId, Arrays.stream(roles).map(r -> "ROLE_" + r.toUpperCase()).toArray(String[]::new));
     }
 
     private void validateRequesterForCreate(Long requesterId) {
         if (requesterId == null) {
-            // Allowed for public direct registration if system allows, but if authenticated check roles
-            return;
-        }
-        boolean ok = hasAnyRole(requesterId, "receptionist", "doctor", "manager", "admin", "patient");
-        if (!ok) {
-            throw new SecurityException("Bạn không có quyền đăng ký hồ sơ bệnh nhân mới.");
+            throw new SecurityException("Vui lòng đăng nhập để đăng ký hồ sơ bệnh nhân.");
         }
     }
 
@@ -750,27 +731,17 @@ public class PatientManagementService {
     }
 
     private void validateStaffAccess(Long requesterId, String actionName) {
-        if (requesterId == null) {
-            return; // Cho phép fallback hệ thống nội bộ
-        }
         if (!hasAnyRole(requesterId, "receptionist", "doctor", "nurse", "technician", "pharmacist", "cashier", "manager", "admin")) {
             throw new SecurityException("Truy cập bị từ chối: Bạn không có quyền " + actionName + ".");
         }
     }
 
     private void validateViewAccess(Long requesterId, Patient patient) {
-        if (requesterId == null) return; // Allow internal view if needed
         boolean isStaff = hasAnyRole(requesterId, "receptionist", "doctor", "nurse", "technician", "pharmacist", "cashier", "manager", "admin");
         if (isStaff) return;
 
         // If requester is a patient, they can only view if it's their own linked record
-        if (patient.getUserId() != null && patient.getUserId().equals(requesterId)) {
-            return;
-        }
-
-        // Check if patient's phone matches user's phone
-        Optional<User> userOpt = userRepository.findById(requesterId);
-        if (userOpt.isPresent() && userOpt.get().getPhone() != null && userOpt.get().getPhone().equals(patient.getPhone())) {
+        if (requesterId != null && requesterId.equals(patient.getUserId())) {
             return;
         }
 

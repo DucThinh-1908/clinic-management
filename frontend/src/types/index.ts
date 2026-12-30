@@ -244,7 +244,7 @@ export interface LeaveSwapItem {
 }
 
 export interface AttendanceItem {
-  id: number
+  id: number | null // null: ca bị vắng, chưa có dòng chấm công
   staffId: number
   staffCode?: string
   staffName?: string
@@ -258,6 +258,20 @@ export interface AttendanceItem {
   checkOutTime?: string
   status: string
   notes?: string
+  lateMinutes?: number
+  earlyMinutes?: number
+  workedMinutes?: number
+  missingCheckOut?: boolean
+  adjustReason?: string
+  adjustedByName?: string
+}
+
+export interface AttendanceToday {
+  action: 'CHECK_IN' | 'CHECK_OUT' | 'DONE'
+  current?: AttendanceItem
+  nextShiftName?: string
+  nextStartTime?: string
+  nextEndTime?: string
 }
 
 export interface DoctorSlotItem {

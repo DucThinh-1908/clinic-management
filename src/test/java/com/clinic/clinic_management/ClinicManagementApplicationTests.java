@@ -1382,6 +1382,16 @@ class ClinicManagementApplicationTests {
 		assertFalse(alertResp.getWarnings().isEmpty());
 		assertEquals("HIGH", alertResp.getWarnings().get(0).getSeverity());
 		assertTrue(alertResp.getWarnings().get(0).getMessage().contains("nguy cơ dị ứng"));
+
+		// Ghi chú có chữ "ko" trong tên khác không được làm mất cảnh báo
+		allergicPatient.setDrugAllergies("Penicillin, Akorn");
+		patientRepository.save(allergicPatient);
+		assertTrue(pharmacyService.checkAllergies(req).isHasRisk());
+
+		// Ghi "Ko" hoặc "Không có" thì không cảnh báo
+		allergicPatient.setDrugAllergies("Ko");
+		patientRepository.save(allergicPatient);
+		assertFalse(pharmacyService.checkAllergies(req).isHasRisk());
 	}
 
 	// UC-DT03: In đơn thuốc (Bác sĩ, Dược sĩ)
@@ -1671,6 +1681,31 @@ class ClinicManagementApplicationTests {
 		assertEquals(0, java.math.BigDecimal.valueOf(10000).compareTo(after.getDiscountAmount()), "Giảm trừ đã nhập phải được giữ nguyên");
 		// Dòng thuốc ghi tên thuốc, không ghi cách dùng
 		assertTrue(after.getItems().stream().noneMatch(i -> "MEDICINE".equals(i.getItemType()) && i.getItemName().contains("Uống sau ăn")));
+	}
+
+	// Chỉ định thêm cận lâm sàng sau khi hóa đơn đã lập thì hóa đơn chưa thanh toán phải có thêm tiền dịch vụ
+	@Test
+	@Order(59)
+	void testUnpaidInvoiceIsRecalculatedWhenLabServiceIsOrdered() {
+		com.clinic.clinic_management.dto.BillingDtos.CreateInvoiceRequest cReq = new com.clinic.clinic_management.dto.BillingDtos.CreateInvoiceRequest();
+		cReq.setMedicalRecordId(1L);
+		cReq.setCashierId(7L);
+		var invoice = billingService.createInvoiceFromMedicalRecord(cReq);
+		java.math.BigDecimal serviceBefore = invoice.getTotalServiceAmount();
+		int itemsBefore = billingService.getInvoicePrintData(invoice.getId()).getItems().size();
+
+		com.clinic.clinic_management.dto.MedicalExaminationDtos.OrderLabServicesRequest orderReq =
+				new com.clinic.clinic_management.dto.MedicalExaminationDtos.OrderLabServicesRequest();
+		orderReq.setMedicalRecordId(1L);
+		orderReq.setDoctorId(2L);
+		orderReq.setPatientId(1L);
+		orderReq.setDiagnosisNote("Chỉ định thêm sau khi đã lập hóa đơn");
+		orderReq.setServiceIds(java.util.List.of(1L));
+		medicalExaminationService.orderClinicalServices(orderReq);
+
+		var after = billingService.getInvoicePrintData(invoice.getId());
+		assertEquals(itemsBefore + 1, after.getItems().size(), "Hóa đơn phải có thêm một dòng dịch vụ");
+		assertTrue(after.getTotalServiceAmount().compareTo(serviceBefore) > 0, "Tiền dịch vụ phải tăng theo dịch vụ vừa chỉ định");
 	}
 
 	// UC-TT04: In / gửi hóa đơn (Thu ngân)

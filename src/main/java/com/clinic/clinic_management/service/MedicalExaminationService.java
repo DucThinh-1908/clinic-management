@@ -34,6 +34,7 @@ public class MedicalExaminationService {
     private final QueueTicketRepository queueTicketRepository;
     private final AppointmentRepository appointmentRepository;
     private final DoctorProfileRepository doctorProfileRepository;
+    private final BillingService billingService;
 
     @Autowired
     private ClinicEventProducer clinicEventProducer;
@@ -51,8 +52,10 @@ public class MedicalExaminationService {
             DepartmentRepository departmentRepository,
             QueueTicketRepository queueTicketRepository,
             AppointmentRepository appointmentRepository,
-            DoctorProfileRepository doctorProfileRepository
+            DoctorProfileRepository doctorProfileRepository,
+            BillingService billingService
     ) {
+        this.billingService = billingService;
         this.vitalSignRepository = vitalSignRepository;
         this.medicalRecordRepository = medicalRecordRepository;
         this.clinicalServiceRepository = clinicalServiceRepository;
@@ -328,6 +331,10 @@ public class MedicalExaminationService {
         // Cập nhật trạng thái hồ sơ bệnh án sang WAITING_PARACLINICAL (Chờ kết quả cận lâm sàng)
         record.setStatus("WAITING_PARACLINICAL");
         medicalRecordRepository.save(record);
+
+        // Hóa đơn của phiên khám có thể đã được lập trước khi chỉ định thêm: tính lại để có tiền dịch vụ mới
+        labResultRepository.flush();
+        billingService.refreshUnpaidInvoiceForRecord(record.getId());
 
         return mapToLabOrderSummary(savedOrder, results);
     }

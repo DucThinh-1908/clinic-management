@@ -225,6 +225,9 @@ services:
     restart: "no"
     environment:
       KEYCLOAK_URL: http://clinic-keycloak:8080
+      # Production không tạo tài khoản mẫu; xem .env.prod.example
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
       APP_URL: https://${APP_DOMAIN:-157.66.100.113.sslip.io}

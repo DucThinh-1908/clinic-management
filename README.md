@@ -159,7 +159,8 @@ node setup-kong-rbac.js
 
 ## Demo Accounts
 
-Bootstrapped automatically by `setup-keycloak-rbac.js` (default password: **`password123`**):
+Bootstrapped by `setup-keycloak-rbac.js` for **local development only** (default password: **`password123`**).
+Production does not create them (`SEED_DEMO_USERS=false` in `docker-compose.prod.yml`); see `.env.prod.example` for creating first accounts with a temporary password.
 
 | Username | Role(s) | Access Scope |
 | :--- | :--- | :--- |

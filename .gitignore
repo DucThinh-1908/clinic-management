@@ -45,3 +45,6 @@ frontend/dist/
 DEPLOY_RUNBOOK.md
 ### Local mail settings (contain the mail password) ###
 mail.local.properties
+
+# Khóa mở và token gốc của Vault trên máy chủ
+vault-keys/

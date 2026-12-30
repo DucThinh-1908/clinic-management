@@ -71,7 +71,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/staff-scheduling/departments", "/api/rooms", "/api/staff-scheduling/rooms",
                         "/api/appointments/slots", "/api/appointments/departments", "/api/appointments/last-slot", "/api/appointments/doctors",
                         "/api/medical-examination/services", "/api/medical-examination/service-categories",
-                        "/api/queue/public-board", "/api/database/status").permitAll()
+                        "/api/queue/public-board").permitAll()
+
+                // Thông tin database và bảng phân quyền chỉ dành cho quản trị; thống kê lịch hẹn chỉ dành cho nhân viên
+                .requestMatchers("/api/database/**").access(staff(StaffAccess.MANAGEMENT))
+                .requestMatchers(HttpMethod.GET, "/api/appointments/stats").access(staff(StaffAccess.APPOINTMENT))
 
                 // Bệnh nhân xem được dữ liệu của chính mình: controller đối chiếu hồ sơ với người đăng nhập
                 .requestMatchers(HttpMethod.GET, "/api/medical-examination/*/patient/*", "/api/medical-examination/vital-signs/history/*",

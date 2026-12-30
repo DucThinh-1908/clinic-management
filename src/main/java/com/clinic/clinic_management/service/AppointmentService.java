@@ -275,7 +275,7 @@ public class AppointmentService {
             DoctorOptionDto opt = new DoctorOptionDto();
             opt.setDoctorId(staff.getId());
             opt.setDoctorName(staff.getFullName());
-            opt.setStaffCode(staff.getStaffCode());
+            // Danh sách này công khai cho trang đặt lịch nên không trả mã nhân viên
             opt.setSpecialty(profile != null ? profile.getSpecialty() : "Bác sĩ khám bệnh");
             opt.setDepartmentId(dept != null ? dept.getId() : null);
             opt.setDepartmentName(dept != null ? dept.getName() : "Đa khoa");

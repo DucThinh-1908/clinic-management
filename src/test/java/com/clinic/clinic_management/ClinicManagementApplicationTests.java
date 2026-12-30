@@ -846,6 +846,8 @@ class ClinicManagementApplicationTests {
 		assertNotNull(reminder);
 		assertEquals("SMS", reminder.getReminderType());
 		assertEquals("0988777666", reminder.getRecipient());
+		// Chua noi dich vu SMS nen khong duoc bao la da gui
+		assertEquals("SKIPPED", reminder.getStatus());
 
 		// Verify reminder list
 		var reminders = appointmentService.getRemindersByAppointmentId(booked.getId());
@@ -1656,9 +1658,11 @@ class ClinicManagementApplicationTests {
 		assertNotNull(printData.getAmountInWords(), "Hóa đơn in phải có số tiền viết bằng chữ tiếng Việt");
 		assertTrue(printData.getAmountInWords().endsWith("đồng chẵn"));
 
-		// Test gửi email hóa đơn điện tử
-		boolean emailSent = billingService.sendInvoiceEmail(invoice.getId(), "benhnhan@gmail.com");
-		assertTrue(emailSent);
+		// Chưa cấu hình máy chủ thư (test tắt gửi thư) thì phải báo lỗi rõ ràng, không được báo đã gửi
+		IllegalStateException notConfigured = assertThrows(IllegalStateException.class,
+				() -> billingService.sendInvoiceEmail(invoice.getId(), "benhnhan@gmail.com"));
+		assertTrue(notConfigured.getMessage().contains("chưa được cấu hình"));
+		assertThrows(IllegalArgumentException.class, () -> billingService.sendInvoiceEmail(invoice.getId(), "khong-phai-email"));
 	}
 
 	// UC-TT05: Hoàn tiền / Hủy giao dịch (Thu ngân, Quản lý)

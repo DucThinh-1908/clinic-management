@@ -27,7 +27,7 @@ public class AppointmentReminder {
     private String content;
 
     @Column(name = "status", length = 20)
-    private String status = "SENT"; // PENDING, SENT, FAILED
+    private String status = "SENT"; // SENT (đã gửi), FAILED (gửi lỗi), SKIPPED (chưa có kênh gửi), PENDING
 
     @Column(name = "sent_at")
     private LocalDateTime sentAt;

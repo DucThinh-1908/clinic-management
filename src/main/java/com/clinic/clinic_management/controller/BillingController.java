@@ -82,8 +82,8 @@ public class BillingController {
             @RequestBody Map<String, String> body
     ) {
         String email = body != null ? body.get("email") : null;
-        boolean sent = billingService.sendInvoiceEmail(id, email);
-        return ResponseEntity.ok(Map.of("success", sent, "message", "Hóa đơn điện tử đã được gửi tới email " + email));
+        String sentTo = billingService.sendInvoiceEmail(id, email);
+        return ResponseEntity.ok(Map.of("success", true, "email", sentTo, "message", "Đã gửi hóa đơn tới email " + sentTo));
     }
 
     // =========================================================================

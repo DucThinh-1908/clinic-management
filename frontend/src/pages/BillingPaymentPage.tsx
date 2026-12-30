@@ -418,19 +418,30 @@ export const BillingPaymentPage: React.FC<BillingPaymentPageProps> = ({ currentU
   }
 
   const handleSendInvoiceEmail = async (invoiceId: number) => {
-    try {
+    const send = async (email: string) => {
       const res = await fetch(`/api/billing/invoices/${invoiceId}/send-email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'benhnhan@careplus.vn' })
+        body: JSON.stringify({ email })
       })
-      if (res.ok) {
-        showAlert('Đã xuất và gửi hóa đơn điện tử thành công vào hòm thư bệnh nhân', 'success')
+      const data = await res.json().catch(() => null)
+      return { ok: res.ok, message: (data?.message as string) || '' }
+    }
+    try {
+      // Để trống thì máy chủ dùng email trong hồ sơ bệnh nhân
+      let result = await send('')
+      if (!result.ok && result.message.includes('chưa có email')) {
+        const typed = window.prompt('Hồ sơ bệnh nhân chưa có email. Nhập địa chỉ email nhận hóa đơn:')
+        if (!typed || !typed.trim()) return
+        result = await send(typed.trim())
+      }
+      if (result.ok) {
+        showAlert(result.message || 'Đã gửi hóa đơn qua email', 'success')
       } else {
-        showAlert('Không thể gửi hóa đơn điện tử', 'error')
+        showAlert(result.message || 'Không thể gửi hóa đơn qua email', 'error')
       }
     } catch {
-      showAlert('Lỗi kết nối máy chủ gửi thư', 'error')
+      showAlert('Lỗi kết nối máy chủ khi gửi hóa đơn', 'error')
     }
   }
 

@@ -43,3 +43,5 @@ frontend/dist/
 
 ### Local deployment notes (contain passwords) ###
 DEPLOY_RUNBOOK.md
+### Local mail settings (contain the mail password) ###
+mail.local.properties

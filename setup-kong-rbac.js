@@ -80,7 +80,7 @@ async function main() {
       routes: [
         { name: 'admin-accounts-route', paths: ['/api/admin/accounts'], strip_path: false },
         { name: 'admin-roles-permissions-route', paths: ['/api/admin/roles-permissions'], strip_path: false },
-        { name: 'admin-audit-logs-route', paths: ['/api/admin/record-access-logs'], strip_path: false },
+        { name: 'admin-audit-logs-route', paths: ['/api/admin/access-logs'], strip_path: false },
       ],
       aclAllow: ['admin', 'manager'],
     },

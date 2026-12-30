@@ -209,19 +209,12 @@ public class PharmacyService {
         String allergies = patient.getDrugAllergies().trim();
         resp.setPatientAllergies(allergies);
 
-        // Chuẩn hóa chuỗi dị ứng thành các từ khóa
-        String lowerAllergies = allergies.toLowerCase();
-        if (lowerAllergies.contains("không có") || lowerAllergies.contains("chưa ghi nhận") || lowerAllergies.contains("ko")) {
+        // Tách ghi chú thành các mục dị ứng; không còn mục nào nghĩa là hồ sơ ghi "không dị ứng"
+        List<String> keywords = AllergyMatcher.keywords(allergies);
+        if (keywords.isEmpty()) {
             resp.setHasRisk(false);
             return resp;
         }
-
-        // Tách các từ khóa dị ứng theo dấu phẩy, chấm phẩy, gạch đầu dòng
-        String[] rawTokens = lowerAllergies.split("[,;\\n\\r-]+");
-        List<String> keywords = Arrays.stream(rawTokens)
-                .map(String::trim)
-                .filter(s -> s.length() >= 3)
-                .collect(Collectors.toList());
 
         List<AllergyWarningItem> warnings = new ArrayList<>();
 
@@ -230,35 +223,17 @@ public class PharmacyService {
             Medicine med = medicineRepository.findById(medId).orElse(null);
             if (med == null) continue;
 
-            String active = (med.getActiveIngredient() != null ? med.getActiveIngredient() : "").toLowerCase();
-            String brand = (med.getBrandName() != null ? med.getBrandName() : "").toLowerCase();
-            String contra = (med.getContraindications() != null ? med.getContraindications() : "").toLowerCase();
-
-            for (String kw : keywords) {
-                boolean matchActive = active.contains(kw);
-                boolean matchBrand = brand.contains(kw);
-                boolean matchContra = contra.contains(kw);
-
-                // Kiểm tra chéo một số nhóm kháng sinh/giảm đau quen thuộc
-                boolean crossParacetamol = (kw.contains("paracetamol") || kw.contains("panadol") || kw.contains("acetaminophen"))
-                        && (active.contains("paracetamol") || brand.contains("panadol"));
-                boolean crossPenicillin = (kw.contains("penicillin") || kw.contains("amoxicillin") || kw.contains("augmentin"))
-                        && (active.contains("amoxicillin") || active.contains("clavulanic") || brand.contains("augmentin"));
-                boolean crossAspirin = (kw.contains("aspirin") || kw.contains("nsaid"))
-                        && (active.contains("aspirin") || active.contains("ibuprofen"));
-
-                if (matchActive || matchBrand || matchContra || crossParacetamol || crossPenicillin || crossAspirin) {
-                    AllergyWarningItem warn = new AllergyWarningItem();
-                    warn.setMedicineId(med.getId());
-                    warn.setBrandName(med.getBrandName());
-                    warn.setActiveIngredient(med.getActiveIngredient());
-                    warn.setMatchedAllergyKeyword(kw);
-                    warn.setSeverity("HIGH");
-                    warn.setMessage("Cảnh báo nguy cơ dị ứng nghiêm trọng: Bệnh nhân có tiền sử dị ứng với '" + kw +
-                            "'. Thuốc '" + med.getBrandName() + "' có chứa hoạt chất '" + med.getActiveIngredient() + "'.");
-                    warnings.add(warn);
-                    break;
-                }
+            String kw = AllergyMatcher.match(keywords, med.getActiveIngredient(), med.getBrandName(), med.getContraindications());
+            if (kw != null) {
+                AllergyWarningItem warn = new AllergyWarningItem();
+                warn.setMedicineId(med.getId());
+                warn.setBrandName(med.getBrandName());
+                warn.setActiveIngredient(med.getActiveIngredient());
+                warn.setMatchedAllergyKeyword(kw);
+                warn.setSeverity("HIGH");
+                warn.setMessage("Cảnh báo nguy cơ dị ứng nghiêm trọng: Bệnh nhân có tiền sử dị ứng với '" + kw +
+                        "'. Thuốc '" + med.getBrandName() + "' có chứa hoạt chất '" + med.getActiveIngredient() + "'.");
+                warnings.add(warn);
             }
         }
 

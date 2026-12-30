@@ -16,7 +16,7 @@ services:
     environment:
       POSTGRES_DB: clinic_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       TZ: Asia/Ho_Chi_Minh
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=120"]
     volumes:
@@ -39,10 +39,10 @@ services:
     ports:
       - "127.0.0.1:8200:8200"
     environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-careplus-root-token}
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:?thieu VAULT_TOKEN trong .env.prod}
       VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
       VAULT_ADDR: http://127.0.0.1:8200
-      DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      DB_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
     cap_add:
       - IPC_LOCK
     entrypoint: /bin/sh
@@ -111,9 +111,9 @@ services:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://clinic-postgres:5432/keycloak_db
       KC_DB_USERNAME: postgres
-      KC_DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KC_DB_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
       KC_HOSTNAME: ${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
@@ -139,7 +139,7 @@ services:
       KONG_PG_HOST: clinic-postgres
       KONG_PG_PORT: 5432
       KONG_PG_USER: postgres
-      KONG_PG_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KONG_PG_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KONG_PG_DATABASE: kong
     depends_on:
       postgres:
@@ -160,7 +160,7 @@ services:
       KONG_PG_HOST: clinic-postgres
       KONG_PG_PORT: 5432
       KONG_PG_USER: postgres
-      KONG_PG_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      KONG_PG_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KONG_PG_DATABASE: kong
       KONG_NGINX_WORKER_PROCESSES: "1"
       KONG_PROXY_ACCESS_LOG: /dev/stdout
@@ -188,15 +188,15 @@ services:
     environment:
       JAVA_OPTS: "-Xms192m -Xmx384m -XX:+UseSerialGC"
       VAULT_URI: http://clinic-vault:8200
-      VAULT_TOKEN: ${VAULT_TOKEN:-careplus-root-token}
+      VAULT_TOKEN: ${VAULT_TOKEN:?thieu VAULT_TOKEN trong .env.prod}
       DB_URL: jdbc:postgresql://clinic-postgres:5432/clinic_db
       DB_USERNAME: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-CarePlusDb@2026}
+      DB_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KEYCLOAK_ISSUER_URI: https://${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}/realms/clinic-realm
       KEYCLOAK_JWK_SET_URI: http://clinic-keycloak:8080/realms/clinic-realm/protocol/openid-connect/certs
       KEYCLOAK_INTERNAL_URL: http://clinic-keycloak:8080
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
       # Máy chủ gửi email của ứng dụng (hóa đơn, nhắc lịch); để trống SMTP_HOST thì ứng dụng không gửi thư
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -226,7 +226,7 @@ services:
     environment:
       KEYCLOAK_URL: http://clinic-keycloak:8080
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminCarePlus@2026}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
       APP_URL: https://${APP_DOMAIN:-157.66.100.113.sslip.io}
       KONG_ADMIN: http://clinic-kong-gateway:8001
       APP_UPSTREAM: http://clinic-app:8080

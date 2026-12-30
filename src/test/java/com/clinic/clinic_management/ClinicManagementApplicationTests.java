@@ -1640,6 +1640,39 @@ class ClinicManagementApplicationTests {
 		assertFalse(reloaded.getPayments().isEmpty());
 	}
 
+	// Hóa đơn lập tự động ngay khi khám xong, trước lúc kê đơn, phải có thêm tiền thuốc khi bác sĩ kê đơn sau đó
+	@Test
+	@Order(59)
+	void testUnpaidInvoiceIsRecalculatedWhenPrescriptionIsAdded() {
+		com.clinic.clinic_management.dto.BillingDtos.CreateInvoiceRequest cReq = new com.clinic.clinic_management.dto.BillingDtos.CreateInvoiceRequest();
+		cReq.setMedicalRecordId(1L);
+		cReq.setCashierId(7L);
+		cReq.setDiscountAmount(java.math.BigDecimal.valueOf(10000));
+		var invoice = billingService.createInvoiceFromMedicalRecord(cReq);
+		java.math.BigDecimal medicineBefore = invoice.getTotalMedicineAmount();
+
+		com.clinic.clinic_management.dto.PharmacyDtos.CreatePrescriptionRequest req =
+				new com.clinic.clinic_management.dto.PharmacyDtos.CreatePrescriptionRequest();
+		req.setMedicalRecordId(1L);
+		req.setPatientId(1L);
+		req.setDoctorId(2L);
+		req.setDiagnosis("Kê đơn sau khi hóa đơn đã lập");
+		com.clinic.clinic_management.dto.PharmacyDtos.PrescriptionItemRequest item =
+				new com.clinic.clinic_management.dto.PharmacyDtos.PrescriptionItemRequest();
+		item.setMedicineId(1L);
+		item.setQuantity(3);
+		item.setInstructions("Uống sau ăn");
+		req.setItems(java.util.List.of(item));
+		var prescription = pharmacyService.createPrescription(req);
+
+		var after = billingService.getInvoicePrintData(invoice.getId());
+		assertEquals(0, medicineBefore.add(prescription.getTotalAmount()).compareTo(after.getTotalMedicineAmount()),
+				"Hóa đơn chưa thanh toán phải cộng thêm tiền thuốc vừa kê");
+		assertEquals(0, java.math.BigDecimal.valueOf(10000).compareTo(after.getDiscountAmount()), "Giảm trừ đã nhập phải được giữ nguyên");
+		// Dòng thuốc ghi tên thuốc, không ghi cách dùng
+		assertTrue(after.getItems().stream().noneMatch(i -> "MEDICINE".equals(i.getItemType()) && i.getItemName().contains("Uống sau ăn")));
+	}
+
 	// UC-TT04: In / gửi hóa đơn (Thu ngân)
 	@Test
 	@Order(60)

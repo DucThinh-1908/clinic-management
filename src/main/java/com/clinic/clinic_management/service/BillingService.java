@@ -32,6 +32,7 @@ public class BillingService {
     private final LabResultRepository labResultRepository;
     private final ClinicalServiceRepository clinicalServiceRepository;
     private final ServiceCategoryRepository serviceCategoryRepository;
+    private final MedicineRepository medicineRepository;
 
     public BillingService(
             InvoiceRepository invoiceRepository,
@@ -47,8 +48,10 @@ public class BillingService {
             LabOrderRepository labOrderRepository,
             LabResultRepository labResultRepository,
             ClinicalServiceRepository clinicalServiceRepository,
-            ServiceCategoryRepository serviceCategoryRepository
+            ServiceCategoryRepository serviceCategoryRepository,
+            MedicineRepository medicineRepository
     ) {
+        this.medicineRepository = medicineRepository;
         this.invoiceRepository = invoiceRepository;
         this.invoiceItemRepository = invoiceItemRepository;
         this.paymentRepository = paymentRepository;
@@ -63,6 +66,26 @@ public class BillingService {
         this.labResultRepository = labResultRepository;
         this.clinicalServiceRepository = clinicalServiceRepository;
         this.serviceCategoryRepository = serviceCategoryRepository;
+    }
+
+    /**
+     * Hóa đơn được lập tự động ngay khi khám xong, có thể trước lúc bác sĩ kê đơn hay chỉ định thêm.
+     * Gọi hàm này sau khi đơn thuốc của phiên khám thay đổi để hóa đơn CHƯA THANH TOÁN tính lại đủ các khoản;
+     * hóa đơn đã thanh toán, đã hủy hoặc chưa có thì không đụng tới.
+     */
+    public void refreshUnpaidInvoiceForRecord(Long medicalRecordId) {
+        if (medicalRecordId == null) {
+            return;
+        }
+        invoiceRepository.findFirstByMedicalRecordIdOrderByCreatedAtDesc(medicalRecordId)
+                .filter(inv -> "UNPAID".equalsIgnoreCase(inv.getStatus()))
+                .ifPresent(inv -> {
+                    CreateInvoiceRequest req = new CreateInvoiceRequest();
+                    req.setMedicalRecordId(medicalRecordId);
+                    req.setNote(inv.getNote());
+                    req.setDiscountAmount(inv.getDiscountAmount());
+                    createInvoiceFromMedicalRecord(req);
+                });
     }
 
     // =========================================================================
@@ -151,13 +174,19 @@ public class BillingService {
         // 3. Khoản mục tiền thuốc (Đơn thuốc bác sĩ kê)
         List<Prescription> prescriptions = prescriptionRepository.findByMedicalRecordId(record.getId());
         for (Prescription p : prescriptions) {
+            if ("CANCELLED".equalsIgnoreCase(p.getStatus())) {
+                continue;
+            }
             List<PrescriptionItem> pItems = prescriptionItemRepository.findByPrescriptionId(p.getId());
             for (PrescriptionItem pi : pItems) {
                 InvoiceItem medItem = new InvoiceItem();
                 medItem.setInvoiceId(savedInvoice.getId());
                 medItem.setItemType("MEDICINE");
                 medItem.setReferenceId(pi.getMedicineId());
-                medItem.setItemName("Thuốc: " + (pi.getInstructions() != null && !pi.getInstructions().isEmpty() ? pi.getInstructions() : "Đơn thuốc"));
+                String medName = medicineRepository.findById(pi.getMedicineId())
+                        .map(m -> m.getBrandName() + (m.getUnit() != null && !m.getUnit().isBlank() ? " (" + m.getUnit() + ")" : ""))
+                        .orElse("Thuốc theo đơn " + p.getPrescriptionCode());
+                medItem.setItemName("Thuốc: " + medName);
                 medItem.setUnitPrice(pi.getUnitPrice());
                 medItem.setQuantity(pi.getQuantity());
                 medItem.setSubtotal(pi.getTotalAmount());

@@ -29,6 +29,7 @@ public class PharmacyService {
     private final PatientRepository patientRepository;
     private final StaffRepository staffRepository;
     private final MedicalRecordRepository medicalRecordRepository;
+    private final BillingService billingService;
 
     public PharmacyService(
             MedicineCategoryRepository categoryRepository,
@@ -41,8 +42,10 @@ public class PharmacyService {
             DispensationRepository dispensationRepository,
             PatientRepository patientRepository,
             StaffRepository staffRepository,
-            MedicalRecordRepository medicalRecordRepository
+            MedicalRecordRepository medicalRecordRepository,
+            BillingService billingService
     ) {
+        this.billingService = billingService;
         this.categoryRepository = categoryRepository;
         this.supplierRepository = supplierRepository;
         this.medicineRepository = medicineRepository;
@@ -146,6 +149,10 @@ public class PharmacyService {
             savedItems.add(prescriptionItemRepository.save(item));
             grandTotal = grandTotal.add(total);
         }
+
+        // Hóa đơn của phiên khám có thể đã được lập tự động trước khi kê đơn: tính lại để có tiền thuốc
+        prescriptionItemRepository.flush();
+        billingService.refreshUnpaidInvoiceForRecord(savedPrescription.getMedicalRecordId());
 
         return mapToPrescriptionResponse(savedPrescription, savedItems, grandTotal);
     }

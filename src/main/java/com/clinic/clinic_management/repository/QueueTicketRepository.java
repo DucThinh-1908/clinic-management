@@ -14,8 +14,6 @@ import java.util.Optional;
 @Repository
 public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> {
 
-    Optional<QueueTicket> findByTicketCode(String ticketCode);
-
     Optional<QueueTicket> findByAppointmentId(Long appointmentId);
 
     List<QueueTicket> findByRoomIdAndQueueDateOrderByTicketNumberAsc(Long roomId, LocalDate queueDate);

@@ -196,6 +196,9 @@ public class AccountManagementService {
         user.setUpdatedAt(LocalDateTime.now());
         User updated = userRepository.save(user);
 
+        // Khóa cả trên Keycloak để người bị khóa không đăng nhập được và bị đăng xuất ngay
+        keycloakAdminClient.setUserEnabled(user.getUsername(), user.getEmail(), !Boolean.FALSE.equals(isActive));
+
         String action = Boolean.TRUE.equals(isActive) ? "UNLOCK_USER" : "LOCK_USER";
         AuditLog log = new AuditLog(adminId, action, "users", String.valueOf(userId),
                 "{\"targetUser\":\"" + user.getUsername() + "\",\"isActive\":" + isActive + ",\"reason\":\"" + (reason != null ? reason : "") + "\"}", ipAddress);

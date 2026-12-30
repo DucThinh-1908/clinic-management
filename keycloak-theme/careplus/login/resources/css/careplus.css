@@ -1,0 +1,693 @@
+/* Giao diện tối của trang đăng nhập CarePlus, áp cho mọi trang Keycloak dùng template.ftl.
+   Các lớp pf-c-*, form-group... đến từ template gốc của Keycloak; PatternFly không được nạp nên định dạng hết ở đây. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: #0b0c0e;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.cp-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+}
+
+.cp-shell {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* ---------- Thanh điều hướng ---------- */
+
+.cp-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 64px;
+}
+
+.cp-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.cp-nav-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.2s;
+}
+
+.cp-nav-link:hover .cp-nav-circle {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* ---------- Tiêu đề ---------- */
+
+.cp-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+  margin-bottom: 14px;
+}
+
+#kc-page-title {
+  font-size: 42px;
+  line-height: 1.12;
+  font-weight: 800;
+  color: #ffffff;
+  margin: 0 0 20px;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.cp-intro,
+#kc-content p,
+.instruction {
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: #94a3b8;
+  margin: 0 0 24px;
+}
+
+.cp-intro {
+  margin-bottom: 36px;
+}
+
+.cp-footnote {
+  font-size: 13.5px !important;
+  color: #64748b !important;
+  margin: 28px 0 0 !important;
+}
+
+.cp-required-note {
+  font-size: 13px;
+  color: #94a3b8;
+  margin: 0 0 20px;
+}
+
+.required {
+  color: #fca5a5;
+}
+
+#kc-username {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 26px;
+  border-radius: 14px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+#kc-attempted-username {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0;
+  text-transform: none;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Liên kết ---------- */
+
+a {
+  color: #e2e8f0;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.3);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: #ffffff;
+  text-decoration-color: #ffffff;
+}
+
+/* ---------- Thông báo ---------- */
+
+.cp-alert {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+}
+
+.cp-alert-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.cp-alert-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+}
+
+.cp-alert-success {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #86efac;
+}
+
+.pf-m-error,
+.kc-feedback-text.required,
+#input-error,
+[id^='input-error'] {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #fca5a5;
+}
+
+/* ---------- Biểu mẫu ---------- */
+
+form {
+  margin: 0;
+}
+
+.form-group,
+.pf-c-form__group {
+  margin-bottom: 18px;
+}
+
+label,
+.pf-c-form__label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+  margin-bottom: 8px;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='email'],
+input[type='tel'],
+input[type='number'],
+input[type='date'],
+select,
+textarea,
+.pf-c-form-control {
+  width: 100%;
+  height: 52px;
+  border-radius: 14px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  padding: 0 18px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+textarea {
+  height: auto;
+  min-height: 104px;
+  padding: 14px 18px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #64748b;
+}
+
+input:focus,
+select:focus,
+textarea:focus,
+.pf-c-form-control:focus {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+input[aria-invalid='true'] {
+  border-color: rgba(239, 68, 68, 0.6);
+}
+
+input:disabled,
+input[readonly] {
+  opacity: 0.6;
+}
+
+/* Trình duyệt tự điền: giữ nền tối */
+input:-webkit-autofill,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff;
+  box-shadow: 0 0 0 1000px #111317 inset;
+  caret-color: #ffffff;
+}
+
+/* Ô mật khẩu kèm nút hiện/ẩn */
+.pf-c-input-group {
+  position: relative;
+  display: block;
+}
+
+.pf-c-input-group input {
+  padding-right: 52px;
+}
+
+.pf-c-input-group button {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  width: 44px;
+  height: 52px;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.pf-c-input-group button:hover {
+  color: #ffffff;
+}
+
+/* Biểu tượng thay cho Font Awesome (không nạp) */
+.fa-eye,
+.fa-eye-slash {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  -webkit-mask: var(--cp-icon) center / contain no-repeat;
+  mask: var(--cp-icon) center / contain no-repeat;
+}
+
+.fa-eye {
+  --cp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+}
+
+.fa-eye-slash {
+  --cp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49'/%3E%3Cpath d='M14.084 14.158a3 3 0 0 1-4.242-4.242'/%3E%3Cpath d='M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143'/%3E%3Cpath d='m2 2 20 20'/%3E%3C/svg%3E");
+}
+
+/* Ô chọn */
+input[type='checkbox'],
+input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 0;
+  accent-color: #ffffff;
+  vertical-align: -3px;
+}
+
+.checkbox label,
+.pf-c-check__label,
+.pf-c-radio__label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #cbd5e1;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* Hàng "Ghi nhớ đăng nhập" và "Quên mật khẩu?" */
+.login-pf-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+/* Hàng này trống khi realm tắt ghi nhớ đăng nhập và quên mật khẩu, nên khoảng cách đặt ở phần tử con */
+#kc-form-options {
+  display: flex;
+  align-items: center;
+}
+
+.login-pf-settings .checkbox,
+.login-pf-settings span {
+  display: inline-block;
+  margin-bottom: 18px;
+}
+
+/* ---------- Nút ---------- */
+
+input[type='submit'],
+input[type='button'],
+button[type='submit'],
+.pf-c-button,
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 56px;
+  padding: 0 24px;
+  border-radius: 9999px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, opacity 0.2s;
+  margin-bottom: 12px;
+}
+
+input[type='submit']:hover,
+input[type='button']:hover,
+button[type='submit']:hover,
+.pf-c-button:hover,
+.btn:hover {
+  background: #1b1f26;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.pf-m-primary,
+.btn-primary {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #0b0c0e !important;
+}
+
+.pf-m-primary:hover,
+.btn-primary:hover {
+  opacity: 0.88;
+}
+
+input[type='submit']:disabled,
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Nút hiện/ẩn mật khẩu cũng mang lớp pf-c-button: bỏ kiểu nút lớn */
+.pf-c-input-group .pf-c-button {
+  width: 44px;
+  height: 52px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  margin: 0;
+}
+
+.pf-c-input-group .pf-c-button:hover {
+  background: transparent;
+}
+
+#kc-form-buttons {
+  margin-bottom: 0;
+}
+
+/* ---------- Đăng nhập bằng nhà cung cấp khác ---------- */
+
+.cp-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 26px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.cp-divider::before,
+.cp-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.cp-social-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cp-social-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 56px;
+  border-radius: 9999px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 700;
+  text-decoration: none;
+  margin-bottom: 12px;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.cp-social-button:hover {
+  background: #1b1f26;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+/* ---------- Phần thông tin phụ ---------- */
+
+#kc-info,
+#kc-form-options + div,
+.login-pf-signup {
+  font-size: 13.5px;
+  color: #94a3b8;
+}
+
+#kc-info {
+  margin-top: 22px;
+}
+
+#kc-info p,
+#kc-info-wrapper p {
+  font-size: 13.5px;
+  margin-bottom: 12px;
+}
+
+#kc-registration {
+  text-align: center;
+}
+
+#try-another-way,
+#reset-login {
+  font-size: 13.5px;
+}
+
+#reset-login {
+  white-space: nowrap;
+}
+
+/* ---------- Thiết lập và nhập mã xác thực 2 lớp ---------- */
+
+#kc-totp-settings,
+#kc-content ol,
+#kc-content ul:not(.cp-social-list) {
+  color: #94a3b8;
+  font-size: 14.5px;
+  padding-left: 20px;
+  margin: 0 0 24px;
+}
+
+#kc-totp-settings li,
+#kc-content ol li {
+  margin-bottom: 14px;
+}
+
+#kc-totp-secret-qr-code {
+  display: block;
+  width: 180px;
+  height: 180px;
+  margin: 14px 0;
+  padding: 10px;
+  background: #ffffff;
+  border-radius: 14px;
+}
+
+#kc-totp-secret-key {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+
+/* Danh sách chọn thiết bị / phương thức đăng nhập */
+.pf-c-tile,
+.select-auth-box-parent {
+  display: block;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  font-family: inherit;
+}
+
+.pf-c-tile__input {
+  position: absolute;
+  opacity: 0;
+}
+
+.pf-c-tile__input:checked + .pf-c-tile,
+.select-auth-box-parent:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.pf-c-tile__title,
+.select-auth-box-headline {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.select-auth-box-desc {
+  font-size: 13.5px;
+  color: #94a3b8;
+}
+
+/* ---------- Ngôn ngữ (chỉ hiện khi realm bật nhiều ngôn ngữ) ---------- */
+
+.cp-locale {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.cp-locale button {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+  color: #cbd5e1;
+  font-size: 12px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.cp-locale ul {
+  display: none;
+  position: absolute;
+  z-index: 10;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.cp-locale button[aria-expanded='true'] + ul {
+  display: block;
+}
+
+.cp-locale li a {
+  display: block;
+  padding: 6px 12px;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+/* ---------- Lớp tiện ích của Keycloak ---------- */
+
+.sr-only,
+.pf-screen-reader {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+hr {
+  border: none;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 22px 0;
+}
+
+@media (max-width: 480px) {
+  .cp-nav {
+    margin-bottom: 40px;
+  }
+
+  #kc-page-title {
+    font-size: 34px;
+  }
+}
+
+/* ---------- Chỉnh riêng cho từng trang ---------- */
+
+/* Ô "Đăng xuất khỏi các thiết bị khác" nằm ngay trên nút Gửi ở trang đặt mật khẩu và thiết lập mã 2 lớp */
+#kc-form-options .checkbox {
+  margin-bottom: 18px;
+}
+
+/* Dấu * bắt buộc đứng cùng dòng với nhãn */
+label.control-label {
+  display: inline-block;
+}
+
+/* Quên mật khẩu: nút Gửi rộng hết khung, liên kết quay lại nằm bên dưới */
+#kc-reset-password-form .login-pf-settings {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 18px;
+}
+
+#kc-reset-password-form .login-pf-settings span {
+  display: block;
+  margin-bottom: 0;
+  text-align: center;
+}

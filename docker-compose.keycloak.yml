@@ -25,10 +25,21 @@ services:
       KC_DB_PASSWORD: keycloak_password
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin_password
+      # Thư báo bảo mật chỉ gửi khi đổi mật khẩu hoặc đổi/gỡ mã 2 lớp, không gửi mỗi lần nhập sai mật khẩu
+      KC_SPI_EVENTS_LISTENER_EMAIL_EXCLUDE_EVENTS: LOGIN_ERROR
     ports:
       - "8081:8080"
+    volumes:
+      - ./keycloak-theme:/opt/keycloak/themes
     depends_on:
       - keycloak-db
+
+  # Hộp thư thử cho môi trường local: Keycloak gửi email (quên mật khẩu...) vào đây, xem tại http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: clinic-mailpit
+    ports:
+      - "8025:8025"
 
   vault:
     image: hashicorp/vault:1.15

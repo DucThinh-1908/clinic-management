@@ -4,7 +4,6 @@ import { Topbar } from './components/Topbar'
 import { Navbar } from './components/Navbar'
 import { Footer } from './components/Footer'
 import { AppointmentModal } from './components/AppointmentModal'
-import { ChangePasswordModal } from './components/ChangePasswordModal'
 import { UserProfileModal } from './components/UserProfileModal'
 import { HomePage } from './pages/HomePage'
 import { AboutPage } from './pages/AboutPage'
@@ -22,7 +21,7 @@ import { BillingPaymentPage } from './pages/BillingPaymentPage'
 import { ReportsAnalyticsPage } from './pages/ReportsAnalyticsPage'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import type { AuthUser } from './types'
-import keycloak from './keycloak'
+import keycloak, { goToChangePassword, initKeycloak } from './keycloak'
 import './App.css'
 
 function ScrollToTop() {
@@ -40,7 +39,7 @@ function AppContent() {
   const navigate = useNavigate()
   const isLoginRoute = pathname === '/dang-nhap' || pathname === '/login'
   const [modalOpen, setModalOpen] = useState(false)
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [passwordNotice, setPasswordNotice] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
   const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false)
   const [selectedSpecialty, setSelectedSpecialty] = useState('')
@@ -57,6 +56,26 @@ function AppContent() {
     }
     return null
   })
+
+  // Đổi mật khẩu thực hiện trên trang của Keycloak; khi quay về thì báo kết quả
+  const handleChangePassword = () => {
+    goToChangePassword().catch(() => setPasswordNotice('Không thể mở trang đổi mật khẩu. Vui lòng thử lại.'))
+  }
+
+  useEffect(() => {
+    keycloak.onActionUpdate = (status, action) => {
+      // Keycloak 24 không gửi kèm tên thao tác khi quay về; ứng dụng chỉ dùng mỗi thao tác đổi mật khẩu
+      if (action && action !== 'UPDATE_PASSWORD') return
+      if (status === 'success') setPasswordNotice('Đổi mật khẩu thành công.')
+      else if (status === 'error') setPasswordNotice('Đổi mật khẩu không thành công. Vui lòng thử lại.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!passwordNotice) return
+    const timer = window.setTimeout(() => setPasswordNotice(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [passwordNotice])
 
   // Khi tab này chuyển sang tài khoản khác thì về trang làm việc của tài khoản mới, không giữ trang của tài khoản cũ
   useEffect(() => {
@@ -91,15 +110,9 @@ function AppContent() {
 
     // Nếu không phải trên trang /dang-nhap thì khởi tạo check-sso ngầm để lấy token mới nhất từ Keycloak
     if (!window.location.pathname.includes('/dang-nhap') && !window.location.pathname.includes('/login')) {
-      keycloak
-        .init({
-          onLoad: 'check-sso',
-          pkceMethod: 'S256',
-          checkLoginIframe: false,
-        })
+      initKeycloak()
         .then(async (authenticated) => {
-          const savedToken = localStorage.getItem('clinic_auth_token')
-          if (!authenticated && !savedToken?.startsWith('CLINIC-AUTH-TOKEN-')) {
+          if (!authenticated) {
             // Phiên Keycloak đã kết thúc (đăng xuất ở nơi khác): không giữ lại tài khoản cũ trên giao diện
             setCurrentUser(null)
             localStorage.removeItem('clinic_auth_user')
@@ -256,7 +269,7 @@ function AppContent() {
             currentUser={currentUser}
             onOpenAppointment={() => handleOpenAppointment()}
             onLogout={handleLogout}
-            onOpenChangePassword={() => setChangePasswordOpen(true)}
+            onOpenChangePassword={handleChangePassword}
             onOpenProfile={() => setProfileOpen(true)}
           />
         )}
@@ -706,12 +719,28 @@ function AppContent() {
           currentUser={currentUser}
         />
 
-        {/* Modal Đổi mật khẩu */}
-        <ChangePasswordModal
-          isOpen={changePasswordOpen}
-          userId={currentUser?.id}
-          onClose={() => setChangePasswordOpen(false)}
-        />
+        {/* Thông báo sau khi đổi mật khẩu trên trang của Keycloak */}
+        {passwordNotice && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              top: '20px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 3000,
+              padding: '12px 20px',
+              borderRadius: '12px',
+              background: '#0f172a',
+              color: '#ffffff',
+              fontSize: '14px',
+              fontWeight: 600,
+              boxShadow: '0 10px 30px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            {passwordNotice}
+          </div>
+        )}
 
         {/* Modal Thông tin cá nhân */}
         <UserProfileModal
@@ -720,7 +749,7 @@ function AppContent() {
             if (!forceProfileOnboarding) setProfileOpen(false)
           }}
           currentUser={currentUser}
-          onOpenChangePassword={() => setChangePasswordOpen(true)}
+          onOpenChangePassword={handleChangePassword}
           forceOnboarding={forceProfileOnboarding}
           onProfileSaved={(updatedFullName, updatedPhone, updatedEmail) => {
             setForceProfileOnboarding(false)

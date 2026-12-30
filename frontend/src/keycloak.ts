@@ -24,4 +24,30 @@ keycloak.onTokenExpired = () => {
     .catch(() => {})
 }
 
+let initPromise: Promise<boolean> | null = null
+
+/**
+ * Khởi tạo một lần cho cả ứng dụng. Mặc định hỏi Keycloak xem trình duyệt đã có phiên đăng nhập chưa (check-sso);
+ * trang đăng nhập truyền checkSso = false vì chỉ cần nhận kết quả Keycloak chuyển về.
+ */
+export function initKeycloak(checkSso = true): Promise<boolean> {
+  if (!initPromise) {
+    initPromise = keycloak.init({
+      ...(checkSso ? { onLoad: 'check-sso' as const } : {}),
+      pkceMethod: 'S256',
+      checkLoginIframe: false,
+    })
+  }
+  return initPromise
+}
+
+/**
+ * Mở trang đổi mật khẩu của Keycloak. Keycloak yêu cầu đăng nhập lại nếu phiên đã lâu, gửi thư báo cho chủ tài khoản
+ * sau khi đổi, rồi đưa người dùng về lại trang đang xem.
+ */
+export function goToChangePassword() {
+  const { origin, pathname, search } = window.location
+  return keycloak.login({ action: 'UPDATE_PASSWORD', redirectUri: origin + pathname + search })
+}
+
 export default keycloak

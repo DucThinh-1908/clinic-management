@@ -132,14 +132,7 @@ services:
         paths: ["/realms", "/resources"]
         strip_path: false
 
-  # 13. Hệ thống Quản lý Bí mật HashiCorp Vault (Secrets Engine)
-  - name: hashicorp-vault-service
-    url: http://clinic-vault:8200
-    tags: ["security", "vault", "secrets"]
-    routes:
-      - name: vault-api-route
-        paths: ["/v1/secret"]
-        strip_path: false
+  # Vault không có route công khai: chỉ ứng dụng truy cập trong mạng nội bộ
 
 plugins:
   # 1. Bảo mật CORS toàn cục cho toàn bộ hệ thống

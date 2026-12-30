@@ -168,13 +168,6 @@ async function main() {
       routes: [{ name: 'keycloak-sso-route', paths: ['/realms', '/resources'], strip_path: false }],
       aclAllow: null,
     },
-    {
-      name: 'hashicorp-vault-service',
-      url: 'http://clinic-vault:8200',
-      tags: ['security', 'vault', 'secrets'],
-      routes: [{ name: 'vault-api-route', paths: ['/v1/secret'], strip_path: false }],
-      aclAllow: null,
-    },
   ];
 
   // Mã Lua giải mã JWT Token của Keycloak để tự động lấy Role và gắn Header xác thực nội bộ cho Plugin ACL của Kong (Hỗ trợ đa vai trò thông minh)
@@ -248,6 +241,10 @@ end
 if not role then role = "patient" end
 kong.service.request.set_header("X-Kong-Internal-Key", "internal-key-" .. role)
 `;
+
+  // Vault chỉ được truy cập trong mạng nội bộ: gỡ route công khai /v1/secret mà các bản cài trước đã tạo
+  await kongReq('/routes/vault-api-route', 'DELETE');
+  await kongReq('/services/hashicorp-vault-service', 'DELETE');
 
   for (const svc of services) {
     await kongReq(`/services/${svc.name}`, 'PUT', {

@@ -41,3 +41,5 @@ frontend/dist/
 .env
 .env.prod
 
+### Local deployment notes (contain passwords) ###
+DEPLOY_RUNBOOK.md

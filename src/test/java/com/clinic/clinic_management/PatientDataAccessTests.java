@@ -41,7 +41,10 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
@@ -313,5 +316,29 @@ class PatientDataAccessTests {
 		expect(403, "POST", "/api/auth/sync-keycloak", PATIENT_A);
 		expect(403, "GET", "/api/patients/profile/me", PATIENT_A);
 		expect(200, "POST", "/api/auth/logout", null);
+	}
+
+	@Test
+	void legacyAuthEndpointsAreGone() throws Exception {
+		String body = "{\"username\":\"truycap_a\",\"password\":\"x\",\"emailOrPhone\":\"truycap_a@testclinic.vn\"}";
+		for (String path : List.of("login", "register", "forgot-password", "reset-password", "change-password")) {
+			expect(401, "POST", "/api/auth/" + path, null, body);
+			MvcResult result = call("POST", "/api/auth/" + path, PATIENT_A, body);
+			assertTrue(result.getResponse().getStatus() >= 400, path);
+			assertFalse(result.getResponse().getContentAsString().contains("resetToken"));
+		}
+	}
+
+	@Test
+	void adminApisAreBlockedAtFilter() throws Exception {
+		for (String path : List.of("/api/admin/accounts", "/api/admin/roles-permissions/roles", "/api/admin/access-logs/medical-records")) {
+			expect(401, "GET", path, null);
+			expect(403, "GET", path + "?requesterId=1", PATIENT_A);
+			expect(403, "GET", path, "truycap_doctor@testclinic.vn|doctor");
+		}
+		expect(401, "POST", "/api/admin/access-logs/medical-records", null, "{}");
+		expect(403, "POST", "/api/admin/access-logs/medical-records", PATIENT_A, "{}");
+		expect(200, "GET", "/api/admin/accounts", "truycap_admin@testclinic.vn|admin");
+		expect(200, "GET", "/api/admin/accounts", "truycap_manager@testclinic.vn|manager");
 	}
 }

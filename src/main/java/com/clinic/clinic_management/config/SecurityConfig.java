@@ -55,17 +55,19 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Cho phép công khai trang chủ, tệp tĩnh giao diện và các API xác thực
                 .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/*.svg").permitAll()
-                .requestMatchers("/api/auth/**", "/dang-nhap", "/dang-ky", "/quen-mat-khau", "/dich-vu", "/gioi-thieu", "/lien-he").permitAll()
+                .requestMatchers(HttpMethod.OPTIONS, "/api/**").permitAll()
+                // Đăng nhập đồng bộ và đăng xuất tự kiểm tra JWT; các API tài khoản còn lại phải đăng nhập (quy tắc /api/** bên dưới)
+                .requestMatchers(HttpMethod.POST, "/api/auth/sync-keycloak", "/api/auth/logout").permitAll()
+                .requestMatchers("/dang-nhap", "/dang-ky", "/quen-mat-khau", "/dich-vu", "/gioi-thieu", "/lien-he").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/departments", "/api/services/**").permitAll()
                 
                 // Xóa tài khoản là thao tác không hoàn tác được: bắt buộc JWT của quản trị hệ thống
                 .requestMatchers(HttpMethod.POST, "/api/admin/accounts/purge-surplus").hasRole("ADMIN")
 
-                // Các API quản trị để Controller & Service tự kiểm tra thẩm quyền theo requesterId và JWT permissions
-                .requestMatchers("/api/admin/**").permitAll()
+                // API quản trị: chặn ngay tại đây người không có vai trò / quyền quản trị; service vẫn kiểm tra quyền từng thao tác
+                .requestMatchers("/api/admin/**").access(staff(StaffAccess.ADMIN_PORTAL))
 
                 // Dữ liệu công khai cho khách xem và chọn lịch khám
-                .requestMatchers(HttpMethod.OPTIONS, "/api/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/staff-scheduling/departments", "/api/rooms", "/api/staff-scheduling/rooms",
                         "/api/appointments/slots", "/api/appointments/departments", "/api/appointments/last-slot", "/api/appointments/doctors",
                         "/api/medical-examination/services", "/api/medical-examination/service-categories",
@@ -89,7 +91,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/reports/**").access(staff(StaffAccess.REPORT))
                 .requestMatchers("/api/queue/**").access(staff(StaffAccess.QUEUE))
                 .requestMatchers("/api/staff/me").access(signedIn)
-                .requestMatchers("/api/attendance/all").access(staff(StaffAccess.MANAGEMENT))
+                .requestMatchers("/api/attendance/all", "/api/attendance/adjust").access(staff(StaffAccess.MANAGEMENT))
                 .requestMatchers(HttpMethod.GET, "/api/staff", "/api/staff/*", "/api/schedules").access(staff(StaffAccess.ANY_STAFF))
 
                 // Mọi API còn lại đều phải đăng nhập; quyền chi tiết do controller và service kiểm tra

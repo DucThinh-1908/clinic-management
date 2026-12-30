@@ -11,6 +11,9 @@ public final class StaffAccess {
     public static final String[] ANY_STAFF = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_RECEPTIONIST", "ROLE_DOCTOR", "ROLE_NURSE",
             "ROLE_TECHNICIAN", "ROLE_PHARMACIST", "ROLE_CASHIER"};
     public static final String[] MANAGEMENT = {"ROLE_ADMIN", "ROLE_MANAGER"};
+    /** Trang quản trị tài khoản, phân quyền, nhật ký hồ sơ */
+    public static final String[] ADMIN_PORTAL = {"ROLE_ADMIN", "ROLE_MANAGER", "USER_VIEW", "USER_CREATE", "USER_LOCK",
+            "ROLE_ASSIGN", "ROLE_MANAGE", "RECORD_ACCESS_VIEW"};
     public static final String[] APPOINTMENT = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_RECEPTIONIST", "ROLE_DOCTOR", "ROLE_NURSE"};
     public static final String[] QUEUE = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_RECEPTIONIST", "ROLE_DOCTOR", "ROLE_NURSE",
             "ROLE_TECHNICIAN", "ROLE_CASHIER"};

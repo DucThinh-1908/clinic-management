@@ -2,12 +2,10 @@ package com.clinic.clinic_management.service;
 
 import com.clinic.clinic_management.dto.AuthDtos.*;
 import com.clinic.clinic_management.entity.AuditLog;
-import com.clinic.clinic_management.entity.PasswordResetToken;
 import com.clinic.clinic_management.entity.Permission;
 import com.clinic.clinic_management.entity.Role;
 import com.clinic.clinic_management.entity.User;
 import com.clinic.clinic_management.repository.AuditLogRepository;
-import com.clinic.clinic_management.repository.PasswordResetTokenRepository;
 import com.clinic.clinic_management.repository.PatientRepository;
 import com.clinic.clinic_management.repository.PermissionRepository;
 import com.clinic.clinic_management.repository.RoleRepository;
@@ -15,7 +13,6 @@ import com.clinic.clinic_management.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,9 +34,6 @@ public class AuthService {
     private PermissionRepository permissionRepository;
 
     @Autowired
-    private PasswordResetTokenRepository passwordResetTokenRepository;
-
-    @Autowired
     private AuditLogRepository auditLogRepository;
 
     @Autowired
@@ -54,106 +48,7 @@ public class AuthService {
     @org.springframework.beans.factory.annotation.Value("${keycloak.admin.password:admin_password}")
     private String keycloakAdminPassword;
 
-    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-
-    @Transactional
-    public LoginResponse register(RegisterRequest request, String ipAddress) {
-        if (request.getUsername() == null || request.getUsername().trim().isEmpty()) {
-            return new LoginResponse(false, "Tên đăng nhập không được để trống.", null, null);
-        }
-        String username = request.getUsername().trim();
-        if (username.length() < 3) {
-            return new LoginResponse(false, "Tên đăng nhập phải có ít nhất 3 ký tự.", null, null);
-        }
-        if (userRepository.existsByUsername(username)) {
-            return new LoginResponse(false, "Tên đăng nhập '" + username + "' đã được sử dụng.", null, null);
-        }
-
-        if (request.getPassword() == null || request.getPassword().length() < 6) {
-            return new LoginResponse(false, "Mật khẩu phải có độ dài tối thiểu từ 6 ký tự.", null, null);
-        }
-        if (!request.getPassword().equals(request.getConfirmPassword())) {
-            return new LoginResponse(false, "Xác nhận mật khẩu không trùng khớp với mật khẩu mới.", null, null);
-        }
-
-        if (request.getPhone() == null || request.getPhone().trim().isEmpty()) {
-            return new LoginResponse(false, "Số điện thoại là thông tin bắt buộc để liên hệ khám bệnh.", null, null);
-        }
-        String phone = request.getPhone().trim();
-        if (userRepository.existsByPhone(phone)) {
-            return new LoginResponse(false, "Số điện thoại '" + phone + "' đã được đăng ký tài khoản trong hệ thống.", null, null);
-        }
-
-        String email = request.getEmail() != null && !request.getEmail().trim().isEmpty() ? request.getEmail().trim() : null;
-        if (email != null && userRepository.existsByEmail(email)) {
-            return new LoginResponse(false, "Địa chỉ email '" + email + "' đã được sử dụng.", null, null);
-        }
-
-        User user = new User();
-        user.setUsername(username);
-        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setPhone(phone);
-        user.setEmail(email);
-        user.setIsActive(true);
-        user.setIsVerified(true);
-        user.setCreatedAt(LocalDateTime.now());
-        user.setUpdatedAt(LocalDateTime.now());
-
-        Set<Role> roles = new HashSet<>();
-        roleRepository.findByCode("patient").ifPresent(roles::add);
-        user.setRoles(roles);
-
-        User saved = userRepository.save(user);
-
-        AuditLog auditLog = new AuditLog(saved.getId(), "REGISTER", "users", String.valueOf(saved.getId()),
-                "{\"username\":\"" + saved.getUsername() + "\",\"role\":\"patient\"}", ipAddress);
-        auditLogRepository.save(auditLog);
-
-        String token = UUID.randomUUID().toString();
-        UserSummary summary = toUserSummary(saved);
-        return new LoginResponse(true, "Đăng ký tài khoản bệnh nhân thành công!", token, summary);
-    }
-
-    @Transactional
-    public LoginResponse login(LoginRequest request, String ipAddress) {
-        String identifier = request.getUsername() != null ? request.getUsername().trim() : "";
-        Optional<User> userOpt = userRepository.findByUsername(identifier);
-        if (userOpt.isEmpty()) {
-            userOpt = userRepository.findByEmail(identifier);
-        }
-        if (userOpt.isEmpty()) {
-            userOpt = userRepository.findByPhone(identifier);
-        }
-
-        if (userOpt.isEmpty()) {
-            return new LoginResponse(false, "Tên đăng nhập, email hoặc số điện thoại không tồn tại trong hệ thống.", null, null);
-        }
-
-        User user = userOpt.get();
-
-        if (Boolean.FALSE.equals(user.getIsActive())) {
-            return new LoginResponse(false, "Tài khoản này đã bị khóa bởi Quản trị viên. Vui lòng liên hệ ban quản trị để được hỗ trợ.", null, null);
-        }
-
-        boolean passwordMatches = passwordEncoder.matches(request.getPassword(), user.getPasswordHash())
-                || request.getPassword().equals(user.getPasswordHash());
-
-        if (!passwordMatches) {
-            return new LoginResponse(false, "Mật khẩu không chính xác. Vui lòng kiểm tra lại.", null, null);
-        }
-
-        user.setLastLoginAt(LocalDateTime.now());
-        userRepository.save(user);
-
-        // Audit log
-        AuditLog log = new AuditLog(user.getId(), "LOGIN", "users", String.valueOf(user.getId()), "{\"status\":\"SUCCESS\"}", ipAddress);
-        auditLogRepository.save(log);
-
-        UserSummary summary = toUserSummary(user);
-        String mockToken = "CLINIC-AUTH-TOKEN-" + UUID.randomUUID().toString();
-
-        return new LoginResponse(true, "Đăng nhập thành công", mockToken, summary);
-    }
+    private static final String KEYCLOAK_MANAGED_PASSWORD = "OAUTH2_KEYCLOAK_MANAGED";
 
     @Transactional
     public boolean logout(Long userId, String ipAddress) {
@@ -162,106 +57,6 @@ public class AuthService {
             auditLogRepository.save(log);
         }
         return true;
-    }
-
-    @Transactional
-    public String changePassword(ChangePasswordRequest request, String ipAddress) {
-        if (request.getUserId() == null) {
-            return "Mã người dùng không hợp lệ.";
-        }
-        if (request.getNewPassword() == null || request.getNewPassword().length() < 6) {
-            return "Mật khẩu mới phải có tối thiểu 6 ký tự.";
-        }
-        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
-            return "Mật khẩu xác nhận không khớp với mật khẩu mới.";
-        }
-
-        Optional<User> userOpt = userRepository.findById(request.getUserId());
-        if (userOpt.isEmpty()) {
-            return "Người dùng không tồn tại.";
-        }
-
-        User user = userOpt.get();
-        boolean currentMatches = passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())
-                || request.getCurrentPassword().equals(user.getPasswordHash());
-
-        if (!currentMatches) {
-            return "Mật khẩu hiện tại không đúng.";
-        }
-
-        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        user.setUpdatedAt(LocalDateTime.now());
-        userRepository.save(user);
-
-        AuditLog log = new AuditLog(user.getId(), "CHANGE_PASSWORD", "users", String.valueOf(user.getId()), "{\"action\":\"PASSWORD_CHANGED\"}", ipAddress);
-        auditLogRepository.save(log);
-
-        return "SUCCESS";
-    }
-
-    @Transactional
-    public String forgotPassword(ForgotPasswordRequest request, String ipAddress) {
-        String identifier = request.getEmailOrPhone() != null ? request.getEmailOrPhone().trim() : "";
-        Optional<User> userOpt = userRepository.findByEmail(identifier);
-        if (userOpt.isEmpty()) {
-            userOpt = userRepository.findByPhone(identifier);
-        }
-        if (userOpt.isEmpty()) {
-            userOpt = userRepository.findByUsername(identifier);
-        }
-
-        if (userOpt.isEmpty()) {
-            return "Không tìm thấy tài khoản với thông tin đã cung cấp.";
-        }
-
-        User user = userOpt.get();
-        String token = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        PasswordResetToken resetToken = new PasswordResetToken(user.getId(), token, LocalDateTime.now().plusHours(2));
-        passwordResetTokenRepository.save(resetToken);
-
-        AuditLog log = new AuditLog(user.getId(), "FORGOT_PASSWORD", "password_reset_tokens", token, "{\"identifier\":\"" + identifier + "\"}", ipAddress);
-        auditLogRepository.save(log);
-
-        return token;
-    }
-
-    @Transactional
-    public String resetPassword(ResetPasswordRequest request, String ipAddress) {
-        if (request.getToken() == null || request.getToken().trim().isEmpty()) {
-            return "Mã xác thực không được để trống.";
-        }
-        if (request.getNewPassword() == null || request.getNewPassword().length() < 6) {
-            return "Mật khẩu mới phải có ít nhất 6 ký tự.";
-        }
-        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
-            return "Mật khẩu xác nhận không khớp.";
-        }
-
-        Optional<PasswordResetToken> tokenOpt = passwordResetTokenRepository
-                .findByTokenAndIsUsedFalseAndExpiresAtAfter(request.getToken().trim().toUpperCase(), LocalDateTime.now());
-
-        if (tokenOpt.isEmpty()) {
-            return "Mã xác thực không hợp lệ hoặc đã hết hạn.";
-        }
-
-        PasswordResetToken resetToken = tokenOpt.get();
-        Optional<User> userOpt = userRepository.findById(resetToken.getUserId());
-        if (userOpt.isEmpty()) {
-            return "Tài khoản không tồn tại.";
-        }
-
-        User user = userOpt.get();
-        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        user.setUpdatedAt(LocalDateTime.now());
-        userRepository.save(user);
-
-        resetToken.setIsUsed(true);
-        passwordResetTokenRepository.save(resetToken);
-
-        AuditLog log = new AuditLog(user.getId(), "RESET_PASSWORD", "users", String.valueOf(user.getId()), "{\"status\":\"PASSWORD_RESET_SUCCESS\"}", ipAddress);
-        auditLogRepository.save(log);
-
-        return "SUCCESS";
     }
 
     public UserSummary toUserSummary(User user) {
@@ -459,7 +254,7 @@ public class AuthService {
             // 2. Nếu chưa có, tự động tạo mới người dùng nội bộ (Just-In-Time Provisioning)
             user = new User();
             user.setUsername(cleanUsername);
-            user.setPasswordHash("OAUTH2_KEYCLOAK_MANAGED"); // Mật khẩu do Keycloak quản lý
+            user.setPasswordHash(KEYCLOAK_MANAGED_PASSWORD); // Mật khẩu do Keycloak quản lý
             user.setEmail(cleanEmail);
             user.setIsActive(true);
             user.setIsVerified(true);

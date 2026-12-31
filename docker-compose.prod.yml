@@ -164,6 +164,8 @@ services:
       KONG_PG_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KONG_PG_DATABASE: kong
       KONG_NGINX_WORKER_PROCESSES: "1"
+      # Không lộ tên và phiên bản Kong, độ trễ nội bộ trong header phản hồi
+      KONG_HEADERS: "off"
       KONG_PROXY_ACCESS_LOG: /dev/stdout
       KONG_ADMIN_ACCESS_LOG: /dev/stdout
       KONG_PROXY_ERROR_LOG: /dev/stderr
@@ -276,6 +278,8 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:-ducthinh.duckdns.org}
       AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.ducthinh.duckdns.org}
+      # Địa chỉ IP được vào trang quản trị Keycloak; mặc định không ai từ bên ngoài
+      KEYCLOAK_ADMIN_ALLOW: ${KEYCLOAK_ADMIN_ALLOW:-127.0.0.1}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

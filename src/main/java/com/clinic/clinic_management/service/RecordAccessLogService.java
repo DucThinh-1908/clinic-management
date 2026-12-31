@@ -33,6 +33,37 @@ public class RecordAccessLogService {
     @Autowired
     private AuthService authService;
 
+    /**
+     * Ghi một lần xem bệnh án. Người xem lấy từ phiên đăng nhập và địa chỉ lấy từ request, không nhận từ bên gọi.
+     * Lỗi khi ghi nhật ký không được làm hỏng việc xem bệnh án.
+     */
+    public void logView(String recordCode, Long patientId, String reason) {
+        try {
+            Long actorId = authService.getVerifiedUser().getId();
+            String patientName = patientId == null ? "" : patientRepository.findById(patientId)
+                    .map(p -> p.getFullName() != null ? p.getFullName() : "").orElse("");
+            String payload = String.format("{\"patientName\":\"%s\",\"reason\":\"%s\"}", jsonText(patientName), jsonText(reason));
+            auditLogRepository.save(new AuditLog(actorId, "VIEW_RECORD", "medical_records",
+                    recordCode != null ? recordCode : "BN-" + patientId, payload, currentIp()));
+        } catch (RuntimeException e) {
+            System.err.println("Khong ghi duoc nhat ky xem benh an: " + e.getMessage());
+        }
+    }
+
+    private static String jsonText(String value) {
+        return value == null ? "" : value.replace("\\", " ").replace("\"", "'").replaceAll("[\\r\\n\\t]", " ");
+    }
+
+    private static String currentIp() {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attrs) {
+            String forwarded = attrs.getRequest().getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) return forwarded.split(",")[0].trim();
+            return attrs.getRequest().getRemoteAddr();
+        }
+        return "127.0.0.1";
+    }
+
     public List<MedicalRecordAccessLogResponse> getMedicalRecordAccessLogs(Long requesterId) {
         authService.validatePermission(requesterId, "RECORD_ACCESS_VIEW");
         List<AuditLog> logs = auditLogRepository.findByEntityNameInOrderByCreatedAtDesc(List.of("medical_records", "patients"));
@@ -158,36 +189,5 @@ public class RecordAccessLogService {
             responses.add(res);
         }
         return responses;
-    }
-
-    @Transactional
-    public MedicalRecordAccessLogResponse logRecordAccess(RecordAccessLogRequest request, String ipAddress) {
-        String jsonPayload = String.format("{\"patientName\":\"%s\",\"reason\":\"%s\"}",
-                request.getPatientName() != null ? request.getPatientName() : "Bệnh nhân",
-                request.getReason() != null ? request.getReason() : "Thăm khám điều trị");
-
-        String action = request.getAction() != null ? request.getAction() : "VIEW_RECORD";
-        String recordCode = request.getRecordCode() != null ? request.getRecordCode() : "HSBA-2026-0001";
-
-        AuditLog log = new AuditLog(request.getUserId(), action, "medical_records", recordCode, jsonPayload, ipAddress);
-        AuditLog saved = auditLogRepository.save(log);
-
-        MedicalRecordAccessLogResponse res = new MedicalRecordAccessLogResponse();
-        res.setId(saved.getId());
-        res.setUserId(saved.getUserId());
-        res.setAction(saved.getAction());
-        res.setRecordCode(recordCode);
-        res.setPatientName(request.getPatientName());
-        res.setReason(request.getReason());
-        res.setIpAddress(ipAddress);
-        res.setCreatedAt(saved.getCreatedAt());
-
-        if (request.getUserId() != null) {
-            userRepository.findById(request.getUserId()).ifPresent(u -> {
-                res.setUsername(u.getUsername());
-                res.setRoleName(u.getRoles().stream().map(Role::getName).collect(Collectors.joining(", ")));
-            });
-        }
-        return res;
     }
 }

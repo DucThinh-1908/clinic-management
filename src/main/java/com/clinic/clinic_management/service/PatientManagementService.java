@@ -461,6 +461,11 @@ public class PatientManagementService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hồ sơ bệnh nhân có ID: " + patientId));
 
         validateViewAccess(requesterId, patient);
+        // Nhân viên không làm chuyên môn (lễ tân, thu ngân, dược sĩ) không đọc nội dung bệnh án
+        boolean ownRecord = requesterId != null && requesterId.equals(patient.getUserId());
+        if (!ownRecord && !authService.hasAnyAuthority(requesterId, StaffAccess.RECORD_READ)) {
+            throw new SecurityException("Truy cập bị từ chối: Vai trò của bạn không được xem nội dung bệnh án.");
+        }
 
         // Lưu vết kiểm toán an ninh: Xem lịch sử khám bệnh (VIEW_RECORD)
         Long actorId = requesterId != null ? requesterId : (patient.getUserId() != null ? patient.getUserId() : 1L);

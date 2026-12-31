@@ -40,12 +40,5 @@ public class RecordAccessLogController {
         }
     }
 
-    @PostMapping("/medical-records")
-    public ResponseEntity<MedicalRecordAccessLogResponse> logRecordAccess(
-            @RequestBody RecordAccessLogRequest request,
-            HttpServletRequest servletRequest) {
-        String ipAddress = servletRequest.getRemoteAddr();
-        MedicalRecordAccessLogResponse logged = recordAccessLogService.logRecordAccess(request, ipAddress);
-        return ResponseEntity.ok(logged);
-    }
+    // Nhật ký xem bệnh án do máy chủ tự ghi khi bệnh án được đọc; không còn API cho bên gọi tự khai.
 }

@@ -94,7 +94,12 @@ deploy-vps:
         echo 'APP_IMAGE=${IMAGE_TAG}' >> .env.prod.tmp
         mv .env.prod.tmp .env.prod
         docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-build clinic-app
+        # Dọn đĩa: giữ bản đang chạy và một bản liền trước để quay lui, xóa các bản ứng dụng cũ hơn
+        docker images '${CI_REGISTRY_IMAGE}' --format '{{.Tag}}' | grep -v -e '^latest\$' -e '^<none>\$' | tail -n +3 | while read -r old; do
+          docker rmi '${CI_REGISTRY_IMAGE}:'\"\$old\" || true
+        done
         docker image prune -f
+        docker builder prune -f --filter until=72h || true
         echo '=== DEPLOY THANH CONG PHIEN BAN ${CI_COMMIT_SHORT_SHA} ==='
       "
   rules:

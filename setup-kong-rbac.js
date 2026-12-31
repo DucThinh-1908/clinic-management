@@ -3,7 +3,7 @@
  * 1. Kiểm tra chữ ký token của Keycloak bằng plugin jwt có sẵn của Kong (khóa công khai lấy từ realm).
  * 2. Tạo các Gateway Service và Route; mỗi phân hệ có danh sách vai trò/quyền được phép, lưu ở tag "allow:<tên>" của service
  *    (sửa được trên Kong Manager, localhost:8002). Vai trò chỉ được đọc từ token ĐÃ qua kiểm tra chữ ký.
- * 3. Giới hạn tần suất gọi theo địa chỉ IP cho toàn bộ cổng, chặt hơn cho form công khai.
+ * 3. Giới hạn tần suất gọi theo địa chỉ IP cho toàn bộ cổng, chặt hơn cho form công khai; giới hạn kích thước yêu cầu.
  *
  * Kong chỉ là lớp lọc thô ở cổng; quyền chi tiết vẫn do ứng dụng kiểm tra (SecurityConfig).
  */
@@ -16,6 +16,8 @@ const REALM = process.env.KEYCLOAK_REALM || 'clinic-realm';
 const JWT_CLIENTS = (process.env.KONG_JWT_CLIENTS || 'clinic-frontend').split(',').map((s) => s.trim()).filter(Boolean);
 const RATE_PER_MINUTE = Number(process.env.KONG_RATE_PER_MINUTE || 1200);
 const PUBLIC_FORM_PER_MINUTE = Number(process.env.KONG_PUBLIC_FORM_PER_MINUTE || 10);
+// Ứng dụng chỉ nhận JSON, không có tải tệp lên: yêu cầu lớn hơn mức này bị từ chối ngay ở cổng
+const MAX_BODY_MB = Number(process.env.KONG_MAX_BODY_MB || 2);
 
 const TOKEN_CONSUMER = 'keycloak-token';
 const GUEST_CONSUMER = 'khach-chua-dang-nhap';
@@ -348,6 +350,9 @@ async function main() {
   const allPlugins = (await kongReq('/plugins?size=1000')).data?.data || [];
   const globalPlugins = allPlugins.filter((p) => !p.service && !p.route && !p.consumer);
   await upsertPlugin('', globalPlugins, 'rate-limiting', rateLimitConfig(RATE_PER_MINUTE));
+  await upsertPlugin('', globalPlugins, 'request-size-limiting',
+    { allowed_payload_size: MAX_BODY_MB, size_unit: 'megabytes', require_content_length: false });
+  console.log(`[Kich thuoc] Tu choi yeu cau lon hon ${MAX_BODY_MB} MB`);
   console.log(`[Rate limit] ${RATE_PER_MINUTE} yeu cau/phut moi dia chi IP; form cong khai ${PUBLIC_FORM_PER_MINUTE}/phut`);
 
   console.log('===============================================================');

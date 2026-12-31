@@ -2,12 +2,26 @@
 # Caddy Reverse Proxy - Tự động cấp & gia hạn chứng chỉ HTTPS (Let's Encrypt)
 # =============================================================================
 
+# Trang quản trị Keycloak và realm "master" (nơi tài khoản quản trị Keycloak đăng nhập) không mở ra internet.
+# Chỉ các địa chỉ trong KEYCLOAK_ADMIN_ALLOW (.env.prod, cách nhau bằng dấu cách) được vào; mặc định không ai từ bên ngoài.
+# Ứng dụng và script cài đặt gọi Keycloak qua mạng nội bộ của Docker nên không bị ảnh hưởng.
+
 {$APP_DOMAIN:ducthinh.duckdns.org} {
     encode gzip zstd
+    @kc_master {
+        path /realms/master /realms/master/*
+        not remote_ip {$KEYCLOAK_ADMIN_ALLOW:127.0.0.1}
+    }
+    respond @kc_master "Khong duoc phep truy cap" 403
     reverse_proxy clinic-kong-gateway:8000
 }
 
 {$AUTH_DOMAIN:auth.ducthinh.duckdns.org} {
     encode gzip zstd
+    @kc_admin {
+        path /admin /admin/* /realms/master /realms/master/*
+        not remote_ip {$KEYCLOAK_ADMIN_ALLOW:127.0.0.1}
+    }
+    respond @kc_admin "Trang quan tri chi mo cho dia chi duoc phep" 403
     reverse_proxy clinic-keycloak:8080
 }

@@ -24,6 +24,11 @@ public final class StaffAccess {
     /** Chỉ xem: thêm người được kê đơn vì họ cũng mở được trang khám bệnh */
     public static final String[] EXAMINATION_VIEW = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_DOCTOR", "ROLE_NURSE", "ROLE_TECHNICIAN",
             "MEDICAL_RECORD_WRITE", "PRESCRIPTION_CREATE"};
+    /** Đọc nội dung bệnh án (chẩn đoán, kết quả): chỉ người làm chuyên môn và quản lý, không gồm lễ tân, thu ngân, dược sĩ */
+    public static final String[] RECORD_READ = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_DOCTOR", "ROLE_NURSE", "ROLE_TECHNICIAN",
+            "MEDICAL_RECORD_WRITE"};
+    /** Ghi chẩn đoán, chỉ định cận lâm sàng, hẹn tái khám, kết thúc ca khám: chỉ bác sĩ */
+    public static final String[] DIAGNOSE = {"ROLE_ADMIN", "ROLE_DOCTOR", "MEDICAL_RECORD_WRITE"};
     public static final String[] PRINT_SUMMARY = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_DOCTOR", "ROLE_NURSE", "ROLE_TECHNICIAN",
             "MEDICAL_RECORD_WRITE", "PRESCRIPTION_CREATE", "ROLE_RECEPTIONIST"};
     public static final String[] PRESCRIBE = {"ROLE_ADMIN", "ROLE_MANAGER", "ROLE_DOCTOR", "ROLE_PHARMACIST", "PRESCRIPTION_CREATE"};

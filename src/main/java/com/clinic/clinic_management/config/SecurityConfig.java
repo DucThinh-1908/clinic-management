@@ -87,6 +87,9 @@ public class SecurityConfig {
 
                 // Phân hệ dành cho nhân viên
                 .requestMatchers(HttpMethod.GET, "/api/medical-records").access(staff(StaffAccess.EXAMINATION_VIEW))
+                // Việc của bác sĩ: điều dưỡng và kỹ thuật viên chỉ ghi sinh hiệu và kết quả cận lâm sàng
+                .requestMatchers(HttpMethod.POST, "/api/medical-examination/diagnosis", "/api/medical-examination/lab-orders",
+                        "/api/medical-examination/follow-up", "/api/medical-examination/complete").access(staff(StaffAccess.DIAGNOSE))
                 .requestMatchers(HttpMethod.GET, "/api/medical-examination/print-summary/*").access(staff(StaffAccess.PRINT_SUMMARY))
                 .requestMatchers(HttpMethod.GET, "/api/medical-examination/**").access(staff(StaffAccess.EXAMINATION_VIEW))
                 .requestMatchers("/api/medical-examination/**").access(staff(StaffAccess.EXAMINATION))

@@ -4,7 +4,11 @@ import com.clinic.clinic_management.dto.MedicalExaminationDtos.*;
 import com.clinic.clinic_management.entity.ClinicalService;
 import com.clinic.clinic_management.entity.ServiceCategory;
 import com.clinic.clinic_management.service.MedicalExaminationService;
+import com.clinic.clinic_management.entity.Staff;
+import com.clinic.clinic_management.repository.StaffRepository;
+import com.clinic.clinic_management.service.AuthService;
 import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.RecordAccessLogService;
 import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -18,9 +22,36 @@ public class MedicalExaminationController {
     private final MedicalExaminationService medicalExaminationService;
     private final PatientAccessService patientAccessService;
 
-    public MedicalExaminationController(MedicalExaminationService medicalExaminationService, PatientAccessService patientAccessService) {
+    private final AuthService authService;
+    private final StaffRepository staffRepository;
+    private final RecordAccessLogService recordAccessLogService;
+
+    public MedicalExaminationController(MedicalExaminationService medicalExaminationService, PatientAccessService patientAccessService,
+                                        AuthService authService, StaffRepository staffRepository,
+                                        RecordAccessLogService recordAccessLogService) {
         this.patientAccessService = patientAccessService;
         this.medicalExaminationService = medicalExaminationService;
+        this.authService = authService;
+        this.staffRepository = staffRepository;
+        this.recordAccessLogService = recordAccessLogService;
+    }
+
+    /** Hồ sơ nhân viên của người đang đăng nhập, hoặc null nếu tài khoản không gắn với nhân viên nào */
+    private Long currentStaffId() {
+        return staffRepository.findByUserId(authService.getVerifiedUser().getId()).map(Staff::getId).orElse(null);
+    }
+
+    private boolean isAdmin() {
+        return patientAccessService.isStaff("ROLE_ADMIN");
+    }
+
+    /** Bệnh án đã kết thúc chỉ do bác sĩ phụ trách hoặc quản trị sửa; ca đang khám thì bác sĩ nhận chuyển vẫn làm tiếp được */
+    private void requireEditable(Long recordId) {
+        if (recordId == null || isAdmin()) return;
+        MedicalRecordSummaryDto record = medicalExaminationService.getMedicalRecordById(recordId);
+        if ("COMPLETED".equals(record.getStatus()) && !java.util.Objects.equals(record.getDoctorId(), currentStaffId())) {
+            throw new SecurityException("Truy cập bị từ chối: Bệnh án đã kết thúc chỉ bác sĩ phụ trách hoặc quản trị viên được sửa.");
+        }
     }
 
     // =========================================================================
@@ -49,13 +80,16 @@ public class MedicalExaminationController {
     // =========================================================================
     @GetMapping("/history/patient/{patientId}")
     public ResponseEntity<List<MedicalRecordSummaryDto>> getPatientMedicalHistory(@PathVariable Long patientId) {
-        List<MedicalRecordSummaryDto> history = medicalExaminationService.getPatientMedicalHistory(patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW));
+        Long effectivePatientId = patientAccessService.resolvePatientId(patientId, StaffAccess.EXAMINATION_VIEW);
+        List<MedicalRecordSummaryDto> history = medicalExaminationService.getPatientMedicalHistory(effectivePatientId);
+        recordAccessLogService.logView(null, effectivePatientId, "Xem lịch sử khám bệnh");
         return ResponseEntity.ok(history);
     }
 
     @GetMapping("/records/{recordId}")
     public ResponseEntity<MedicalRecordSummaryDto> getMedicalRecordById(@PathVariable Long recordId) {
         MedicalRecordSummaryDto record = medicalExaminationService.getMedicalRecordById(recordId);
+        recordAccessLogService.logView(record.getRecordCode(), record.getPatientId(), "Xem bệnh án khi khám");
         return ResponseEntity.ok(record);
     }
 
@@ -64,6 +98,13 @@ public class MedicalExaminationController {
     // =========================================================================
     @PostMapping("/diagnosis")
     public ResponseEntity<MedicalRecordSummaryDto> saveDiagnosis(@RequestBody SaveDiagnosisRequest req) {
+        if (req.getMedicalRecordId() == null) {
+            // Bác sĩ phụ trách là người đang đăng nhập, không lấy số do trình duyệt gửi lên
+            Long staffId = currentStaffId();
+            if (staffId != null && !isAdmin()) req.setDoctorId(staffId);
+        } else {
+            requireEditable(req.getMedicalRecordId());
+        }
         MedicalRecordSummaryDto record = medicalExaminationService.saveDiagnosis(req);
         return ResponseEntity.ok(record);
     }
@@ -128,6 +169,7 @@ public class MedicalExaminationController {
     // =========================================================================
     @PostMapping("/complete")
     public ResponseEntity<MedicalRecordSummaryDto> completeEncounter(@RequestBody CompleteEncounterRequest req) {
+        requireEditable(req.getMedicalRecordId());
         MedicalRecordSummaryDto record = medicalExaminationService.completeEncounter(req);
         return ResponseEntity.ok(record);
     }
@@ -138,6 +180,8 @@ public class MedicalExaminationController {
     @GetMapping("/print-summary/{recordId}")
     public ResponseEntity<MedicalSummaryPrintDto> getEncounterSummaryPrint(@PathVariable Long recordId) {
         MedicalSummaryPrintDto summary = medicalExaminationService.getEncounterSummaryPrint(recordId);
+        MedicalRecordSummaryDto printed = medicalExaminationService.getMedicalRecordById(recordId);
+        recordAccessLogService.logView(printed.getRecordCode(), printed.getPatientId(), "In tóm tắt bệnh án");
         return ResponseEntity.ok(summary);
     }
 }

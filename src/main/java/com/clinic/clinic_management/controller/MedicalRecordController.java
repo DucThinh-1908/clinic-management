@@ -3,6 +3,7 @@ package com.clinic.clinic_management.controller;
 import com.clinic.clinic_management.dto.MedicalExaminationDtos.MedicalRecordSummaryDto;
 import com.clinic.clinic_management.service.MedicalExaminationService;
 import com.clinic.clinic_management.service.PatientAccessService;
+import com.clinic.clinic_management.service.RecordAccessLogService;
 import com.clinic.clinic_management.service.StaffAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -18,10 +19,14 @@ public class MedicalRecordController {
     private final PatientAccessService patientAccessService;
 
     @Autowired
+    private final RecordAccessLogService recordAccessLogService;
+
     public MedicalRecordController(MedicalExaminationService medicalExaminationService,
-                                   PatientAccessService patientAccessService) {
+                                   PatientAccessService patientAccessService,
+                                   RecordAccessLogService recordAccessLogService) {
         this.medicalExaminationService = medicalExaminationService;
         this.patientAccessService = patientAccessService;
+        this.recordAccessLogService = recordAccessLogService;
     }
 
     /**
@@ -40,8 +45,9 @@ public class MedicalRecordController {
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<List<MedicalRecordSummaryDto>> getMedicalRecordsByPatient(
             @PathVariable Long patientId) {
-        Long effectivePatientId = patientAccessService.resolvePatientId(patientId, StaffAccess.ANY_STAFF);
+        Long effectivePatientId = patientAccessService.resolvePatientId(patientId, StaffAccess.RECORD_READ);
         List<MedicalRecordSummaryDto> list = medicalExaminationService.getPatientMedicalHistory(effectivePatientId);
+        recordAccessLogService.logView(null, effectivePatientId, "Xem danh sách bệnh án");
         return ResponseEntity.ok(list);
     }
 
@@ -52,7 +58,8 @@ public class MedicalRecordController {
     public ResponseEntity<?> getMedicalRecordDetail(@PathVariable Long id) {
         try {
             MedicalRecordSummaryDto record = medicalExaminationService.getMedicalRecordById(id);
-            patientAccessService.requirePatientAccess(record.getPatientId(), StaffAccess.ANY_STAFF);
+            patientAccessService.requirePatientAccess(record.getPatientId(), StaffAccess.RECORD_READ);
+            recordAccessLogService.logView(record.getRecordCode(), record.getPatientId(), "Xem chi tiết bệnh án");
             return ResponseEntity.ok(record);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();

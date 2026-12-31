@@ -20,6 +20,13 @@ export const PatientManagementPage: React.FC<PatientManagementPageProps> = ({ cu
       currentUser.roles.some((r) => ['doctor', 'manager', 'admin'].includes(r.toLowerCase()))
   )
 
+  // Nội dung bệnh án chỉ dành cho người làm chuyên môn và quản lý
+  const canReadRecords = Boolean(
+    currentUser &&
+      currentUser.roles &&
+      currentUser.roles.some((r) => ['doctor', 'nurse', 'technician', 'manager', 'admin'].includes(r.toLowerCase()))
+  )
+
   const isReceptionist = Boolean(
     currentUser &&
       currentUser.roles &&
@@ -838,15 +845,17 @@ export const PatientManagementPage: React.FC<PatientManagementPageProps> = ({ cu
                           </td>
                           <td style={{ padding: '14px 20px', textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                              {/* Xem lịch sử khám (Tất cả bác sĩ / lễ tân) */}
-                              <button
-                                className="btn btn-light btn-sm"
-                                onClick={() => openHistory(p)}
-                                title="Xem lịch sử khám bệnh"
-                                style={{ padding: '4px 10px', fontSize: '12px', border: '1px solid var(--border)' }}
-                              >
-                                Lịch sử khám
-                              </button>
+                              {/* Xem lịch sử khám: bác sĩ, điều dưỡng, kỹ thuật viên, quản lý */}
+                              {canReadRecords && (
+                                <button
+                                  className="btn btn-light btn-sm"
+                                  onClick={() => openHistory(p)}
+                                  title="Xem lịch sử khám bệnh"
+                                  style={{ padding: '4px 10px', fontSize: '12px', border: '1px solid var(--border)' }}
+                                >
+                                  Lịch sử khám
+                                </button>
+                              )}
 
                               {/* Lễ tân: Cập nhật thông tin hành chính */}
                               {isReceptionist && (

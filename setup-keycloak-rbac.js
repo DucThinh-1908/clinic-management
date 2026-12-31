@@ -44,7 +44,7 @@ const ROLES_MAP = {
     'USER_VIEW', 'RECORD_ACCESS_VIEW', 'MEDICAL_RECORD_VIEW', 'INVOICE_CREATE'
   ],
   doctor: [
-    'MEDICAL_RECORD_VIEW', 'MEDICAL_RECORD_WRITE', 'PRESCRIPTION_CREATE', 'RECORD_ACCESS_VIEW', 'APPOINTMENT_MANAGE'
+    'MEDICAL_RECORD_VIEW', 'MEDICAL_RECORD_WRITE', 'PRESCRIPTION_CREATE', 'APPOINTMENT_MANAGE'
   ],
   nurse: [
     'MEDICAL_RECORD_VIEW', 'APPOINTMENT_MANAGE'
@@ -69,6 +69,8 @@ const ROLES_MAP = {
 // Quyền từng được gán nhưng nay phải gỡ khỏi vai trò
 const REVOKED_PERMISSIONS = {
   receptionist: ['USER_VIEW'],
+  // Nhật ký truy cập bệnh án của cả phòng khám chỉ dành cho quản trị và quản lý
+  doctor: ['RECORD_ACCESS_VIEW'],
 };
 
 const DEFAULT_USERS = [

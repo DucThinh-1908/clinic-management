@@ -115,7 +115,7 @@ services:
       KC_DB_PASSWORD: ${DB_PASSWORD:?thieu DB_PASSWORD trong .env.prod}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
-      KC_HOSTNAME: ${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}
+      KC_HOSTNAME: ${AUTH_DOMAIN:-auth.ducthinh.duckdns.org}
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
@@ -196,7 +196,7 @@ services:
       VAULT_STARTUP_WAIT_SECONDS: "90"
       DB_URL: jdbc:postgresql://clinic-postgres:5432/clinic_db
       DB_USERNAME: postgres
-      KEYCLOAK_ISSUER_URI: https://${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}/realms/clinic-realm
+      KEYCLOAK_ISSUER_URI: https://${AUTH_DOMAIN:-auth.ducthinh.duckdns.org}/realms/clinic-realm
       KEYCLOAK_JWK_SET_URI: http://clinic-keycloak:8080/realms/clinic-realm/protocol/openid-connect/certs
       KEYCLOAK_INTERNAL_URL: http://clinic-keycloak:8080
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
@@ -233,7 +233,7 @@ services:
       SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?thieu KEYCLOAK_ADMIN_PASSWORD trong .env.prod}
-      APP_URL: https://${APP_DOMAIN:-157.66.100.113.sslip.io}
+      APP_URL: https://${APP_DOMAIN:-ducthinh.duckdns.org}
       KONG_ADMIN: http://clinic-kong-gateway:8001
       APP_UPSTREAM: http://clinic-app:8080
       # Máy chủ gửi email cho "Quên mật khẩu"; để trống SMTP_HOST thì chức năng này tắt
@@ -274,8 +274,8 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      APP_DOMAIN: ${APP_DOMAIN:-157.66.100.113.sslip.io}
-      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.157.66.100.113.sslip.io}
+      APP_DOMAIN: ${APP_DOMAIN:-ducthinh.duckdns.org}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.ducthinh.duckdns.org}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

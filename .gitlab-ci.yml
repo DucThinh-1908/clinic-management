@@ -70,7 +70,7 @@ deploy-vps:
   image: alpine:3.20
   environment:
     name: production
-    url: https://157.66.100.113.sslip.io
+    url: https://ducthinh.duckdns.org
   before_script:
     - apk add --no-cache openssh-client
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
